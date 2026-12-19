@@ -43,9 +43,9 @@ public final class PairStore {
         return gen.generateKey();
     }
     public static boolean clear(Context c){
+        if(!prefs(c).edit().clear().commit())return false;
         File file=localFile(c);
-        boolean removed=!file.exists()||file.delete();
-        return prefs(c).edit().clear().commit()&&removed;
+        return !file.exists()||file.delete();
     }
     private static String encrypt(String secret,SecretKey wrapping)throws GeneralSecurityException{
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
