@@ -34,7 +34,7 @@ final class Link {
         post(()->{
             failures=0;
             disconnect("CONNECTING");
-            retry.cancel(false);
+            if(retry!=null)retry.cancel(false);
             connect();
         });
     }
