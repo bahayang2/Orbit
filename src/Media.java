@@ -15,12 +15,15 @@ final class Media {
         for(String file:new String[]{"music","anime","cinema","tv","endings","continuations"}){
             try(BufferedReader reader=new BufferedReader(new InputStreamReader(assets.open(file+".txt"),"UTF-8"))){
                 for(String line;(line=reader.readLine())!=null;){
+                    if(line.isEmpty())continue;
                     String[] f=line.split(" ");
                     if(file.equals("continuations")){
+                        if(f.length<2)throw new IOException("Invalid continuation: "+line);
                         links.put(f[0],Arrays.copyOfRange(f,1,f.length));
                         continue;
                     }
                     int col=file.equals("endings")?0:1;
+                    if(f.length<=col)throw new IOException("Invalid media line: "+line);
                     String word=f[col];
                     if(f.length!=word.length()+col+1)throw new IOException("Invalid reading: "+word);
                     sounds.put(word,Arrays.copyOfRange(f,col+1,f.length));
@@ -59,6 +62,7 @@ final class Media {
     }
     Results search(String code,BitSet next){
         Results hits=new Results(next);
+        if(code.isEmpty())return hits;
         for(Entry e:index.getOrDefault(code.charAt(0),Collections.emptyList()))
             e.visit(code,0,0,false,hits);
         return hits;
