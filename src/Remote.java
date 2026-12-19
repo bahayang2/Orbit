@@ -36,10 +36,11 @@ final class Remote {
         void paired();
         void unavailable();
     }
-    static String invite(Pairing callback){
+    static String invite(Pairing callback){return invite(callback,"電視");}
+    static String invite(Pairing callback,String name){
         configure(null);
         String ticket=Wire.token();
-        active=new Remote(ticket,null,callback);
+        active=new Remote(ticket,null,callback,name);
         worker.execute(active::listen);
         return ticket;
     }
@@ -80,7 +81,7 @@ final class Remote {
     static void start(OrbitIME ime){
         stopInput();
         if(key==null)return;
-        Remote session=new Remote(key,ime,null);
+        Remote session=new Remote(key,ime,null,null);
         active=session;
         worker.execute(session::listen);
     }
@@ -89,6 +90,7 @@ final class Remote {
     private final Discovery discovery=new Discovery();
     private final String secret;
     private final Pairing pairing;
+    private final String name;
     private final long expires=SystemClock.elapsedRealtime()+VALID_MS;
     private volatile String issued;
     private volatile boolean storageFailed;
@@ -99,10 +101,11 @@ final class Remote {
     private volatile Wire channel;
     private String lastState;
 
-    private Remote(String secret,OrbitIME ime,Pairing pairing){
+    private Remote(String secret,OrbitIME ime,Pairing pairing,String name){
         this.secret=secret;
         this.ime=ime;
         this.pairing=pairing;
+        this.name=name;
     }
     private void finishPairing(boolean success){
         main.post(()->{
@@ -226,7 +229,7 @@ final class Remote {
                 String candidate=Wire.token();
                 if(!pairing.persist(candidate)){storageFailed=true;return "STORE_FAILED";}
                 issued=candidate;
-                return "PAIRED "+issued;
+                return "PAIRED "+issued+"\n"+(name==null||name.isEmpty()?"電視":name);
             }
             return execute(request);
         });

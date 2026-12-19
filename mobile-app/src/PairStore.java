@@ -10,15 +10,25 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.file.Files;
 import java.security.*;
-import java.util.Arrays;
+import java.util.*;
 import javax.crypto.*;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 public final class PairStore {
     private static final String ALIAS="orbit.pair.v1";
     private static final String LOCAL="local1:";
+    private static final String LIST="pairs",ACTIVE="active";
+    public static final class Pair {
+        public final String id,name,host;
+        Pair(JSONObject entry)throws JSONException{
+            id=entry.getString("id");name=entry.getString("name");host=entry.getString("host");
+        }
+    }
     private static File localFile(Context c){return new File(c.getNoBackupFilesDir(),ALIAS);}
     private static SharedPreferences prefs(Context c){return c.getSharedPreferences(ALIAS,0);}
     private static SecretKey key(boolean create)throws GeneralSecurityException,IOException{
@@ -62,6 +72,16 @@ public final class PairStore {
         }
         return sealed;
     }
+    private static String unseal(Context c,String value)throws GeneralSecurityException,IOException{
+        boolean local=value.startsWith(LOCAL);
+        SecretKey wrapping=local
+            ?new SecretKeySpec(Files.readAllBytes(localFile(c).toPath()),"AES")
+            :key(false);
+        byte[] blob=Base64.decode(local?value.substring(LOCAL.length()):value,Base64.NO_WRAP);
+        Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE,wrapping,new GCMParameterSpec(128,blob,0,12));
+        return new String(cipher.doFinal(blob,12,blob.length-12),UTF_8);
+    }
     public static boolean save(Context c,String secret,String host){
         try{
             String sealed=seal(c,secret,host==null);
@@ -73,18 +93,117 @@ public final class PairStore {
         String value=prefs(c).getString("sealed",null);
         if(value==null)return null;
         try{
-            boolean local=value.startsWith(LOCAL);
-            SecretKey wrapping=local
-                ?new SecretKeySpec(Files.readAllBytes(localFile(c).toPath()),"AES")
-                :key(false);
-            byte[] blob=Base64.decode(local?value.substring(LOCAL.length()):value,Base64.NO_WRAP);
-            Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.DECRYPT_MODE,wrapping,new GCMParameterSpec(128,blob,0,12));
-            return new String(cipher.doFinal(blob,12,blob.length-12),UTF_8);
+            return unseal(c,value);
         }catch(GeneralSecurityException|IOException|RuntimeException e){
             throw new IllegalStateException("無法讀取配對，請重新開啟或重新配對。",e);
         }
     }
-    static String host(Context c){return prefs(c).getString("host","");}
-    static void rememberHost(Context c,String host){prefs(c).edit().putString("host",host).apply();}
+    private static JSONArray entries(Context c){
+        String raw=prefs(c).getString(LIST,null);
+        if(raw==null)raw=migrate(c);
+        if(raw==null)return new JSONArray();
+        try{return new JSONArray(raw);}
+        catch(JSONException corrupt){return new JSONArray();}
+    }
+    private static String migrate(Context c){
+        String sealed=prefs(c).getString("sealed",null),host=prefs(c).getString("host",null);
+        if(sealed==null||host==null||host.isEmpty())return null;
+        try{
+            JSONObject entry=new JSONObject().put("id",Wire.token()).put("name",host)
+                .put("host",host).put("sealed",sealed);
+            String raw=new JSONArray().put(entry).toString();
+            if(!prefs(c).edit().putString(LIST,raw).putString(ACTIVE,entry.getString("id"))
+                    .remove("sealed").remove("host").commit())return null;
+            return raw;
+        }catch(JSONException e){return null;}
+    }
+    public static List<Pair> list(Context c){
+        JSONArray entries=entries(c);
+        List<Pair> result=new ArrayList<>();
+        for(int i=0;i<entries.length();i++){
+            try{result.add(new Pair(entries.getJSONObject(i)));}
+            catch(JSONException skipped){}
+        }
+        return result;
+    }
+    public static String active(Context c){
+        List<Pair> pairs=list(c);
+        if(pairs.isEmpty())return null;
+        String id=prefs(c).getString(ACTIVE,null);
+        for(Pair pair:pairs)if(pair.id.equals(id))return id;
+        return pairs.get(0).id;
+    }
+    public static boolean select(Context c,String id){
+        for(Pair pair:list(c))if(pair.id.equals(id))
+            return prefs(c).edit().putString(ACTIVE,id).commit();
+        return false;
+    }
+    public static String add(Context c,String name,String host,String secret){
+        String sealed;
+        try{sealed=seal(c,secret,false);}
+        catch(GeneralSecurityException|IOException|RuntimeException e){return null;}
+        JSONArray entries=entries(c),updated=new JSONArray();
+        String id=null;
+        for(int i=0;i<entries.length();i++){
+            JSONObject entry=entries.optJSONObject(i);
+            if(entry==null)continue;
+            if(host.equals(entry.optString("host"))){
+                id=entry.optString("id");
+                continue;
+            }
+            updated.put(entry);
+        }
+        if(id==null)id=Wire.token();
+        try{
+            updated.put(new JSONObject().put("id",id).put("name",name)
+                .put("host",host).put("sealed",sealed));
+            if(!prefs(c).edit().putString(LIST,updated.toString()).putString(ACTIVE,id).commit())
+                return null;
+            return id;
+        }catch(JSONException e){return null;}
+    }
+    public static String secret(Context c,String id){
+        String sealed=entry(c,id,"sealed");
+        if(sealed==null)throw new IllegalStateException("找不到配對，請重新配對。");
+        try{return unseal(c,sealed);}
+        catch(GeneralSecurityException|IOException|RuntimeException e){
+            throw new IllegalStateException("無法讀取配對，請重新開啟或重新配對。",e);
+        }
+    }
+    private static String entry(Context c,String id,String field){
+        JSONArray entries=entries(c);
+        for(int i=0;i<entries.length();i++){
+            JSONObject entry=entries.optJSONObject(i);
+            if(entry!=null&&id.equals(entry.optString("id")))
+                return entry.optString(field,null);
+        }
+        return null;
+    }
+    public static boolean updateHost(Context c,String id,String host){
+        JSONArray entries=entries(c);
+        for(int i=0;i<entries.length();i++){
+            JSONObject entry=entries.optJSONObject(i);
+            if(entry!=null&&id.equals(entry.optString("id"))){
+                try{entry.put("host",host);}
+                catch(JSONException e){return false;}
+                return prefs(c).edit().putString(LIST,entries.toString()).commit();
+            }
+        }
+        return false;
+    }
+    public static boolean remove(Context c,String id){
+        JSONArray entries=entries(c),kept=new JSONArray();
+        String first=null;
+        for(int i=0;i<entries.length();i++){
+            JSONObject entry=entries.optJSONObject(i);
+            if(entry==null||id.equals(entry.optString("id")))continue;
+            kept.put(entry);
+            if(first==null)first=entry.optString("id",null);
+        }
+        if(kept.length()==entries.length())return true;
+        SharedPreferences.Editor edit=prefs(c).edit().putString(LIST,kept.toString());
+        if(id.equals(prefs(c).getString(ACTIVE,null)))
+            edit=first==null?edit.remove(ACTIVE):edit.putString(ACTIVE,first);
+        return edit.commit();
+    }
 }

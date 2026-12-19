@@ -5,6 +5,7 @@ import java.util.Locale;
 public final class Invite {
     public final String address;
     final String ticket;
+    public String name="";
     private static final String PREFIX="ORBIT:1:";
 
     public Invite(String address,String ticket){
@@ -30,7 +31,15 @@ public final class Invite {
     public String exchange()throws java.io.IOException,java.security.GeneralSecurityException{
         String reply=Wire.request(address,ticket,"PAIR");
         if("STORE_FAILED".equals(reply))return reply;
-        if(!reply.matches("PAIRED [0-9a-f]{32}"))throw new java.io.IOException("Pairing rejected");
-        return reply.substring(7);
+        int split=reply.indexOf('\n');
+        String secret=split<0?reply:reply.substring(0,split);
+        if(!secret.matches("PAIRED [0-9a-f]{32}"))throw new java.io.IOException("Pairing rejected");
+        name=clean(split<0?"":reply.substring(split+1));
+        return secret.substring(7);
+    }
+    private static String clean(String value){
+        String text=value.replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"," ").trim();
+        if(text.isEmpty())return "電視";
+        return text.length()>40?text.substring(0,40):text;
     }
 }

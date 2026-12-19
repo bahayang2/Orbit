@@ -3,7 +3,9 @@ package tw.local.orbitime;
 import android.app.Activity;
 import android.graphics.*;
 import android.net.*;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.*;
 import android.widget.*;
 import com.google.zxing.*;
@@ -108,6 +110,16 @@ public final class PairScreen extends Activity implements Remote.Pairing {
     @Override public void unavailable(){
         message("無法啟動配對","請確認網路連線後再試。");
     }
+    private String tvName(){
+        String name=null;
+        try{name=Settings.Global.getString(getContentResolver(),Settings.Global.DEVICE_NAME);}
+        catch(RuntimeException ignored){}
+        if(name==null||name.trim().isEmpty())name=Build.MODEL;
+        if(name==null||name.trim().isEmpty())name=Build.MANUFACTURER;
+        name=name==null?"":name.replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"," ").trim();
+        if(name.isEmpty())name="電視";
+        return name.length()>40?name.substring(0,40):name;
+    }
     private String localAddress(){
         ConnectivityManager cm=getSystemService(ConnectivityManager.class);
         LinkProperties links=cm.getLinkProperties(cm.getActiveNetwork());
@@ -129,7 +141,7 @@ public final class PairScreen extends Activity implements Remote.Pairing {
             message("找不到區域網路","請將電視與手機連至同一個私人網路，再重新產生配對碼。");
             return;
         }
-        String payload=new Invite(ip,Remote.invite(this)).encode();
+        String payload=new Invite(ip,Remote.invite(this,tvName())).encode();
         try{
             BitMatrix bits=matrix(payload,size);
             int[] pixels=new int[size*size];
