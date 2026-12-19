@@ -122,7 +122,9 @@ public final class PairScreen extends Activity implements Remote.Pairing {
     }
     private String localAddress(){
         ConnectivityManager cm=getSystemService(ConnectivityManager.class);
-        LinkProperties links=cm.getLinkProperties(cm.getActiveNetwork());
+        Network active=cm.getActiveNetwork();
+        if(active==null)return null;
+        LinkProperties links=cm.getLinkProperties(active);
         if(links!=null)for(LinkAddress link:links.getLinkAddresses()){
             InetAddress ip=link.getAddress();
             if(ip instanceof Inet4Address&&ip.isSiteLocalAddress())return ip.getHostAddress();
