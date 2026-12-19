@@ -171,6 +171,7 @@ final class Link {
             if(!editor.equals(ready)||wire==null){listener.result("STALE");return;}
             target=editor;
             if(heartbeat!=null)heartbeat.cancel(false);
+            if(pongTimeout!=null)pongTimeout.cancel(false);
             id=Wire.token();
             request=id+" "+command;
             retried=false;
