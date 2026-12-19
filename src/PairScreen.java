@@ -118,7 +118,8 @@ public final class PairScreen extends Activity implements Remote.Pairing {
         if(name==null||name.trim().isEmpty())name=Build.MANUFACTURER;
         name=name==null?"":name.replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"," ").trim();
         if(name.isEmpty())name="電視";
-        return name.length()>40?name.substring(0,40):name;
+        return name.codePointCount(0,name.length())>40
+            ?name.substring(0,name.offsetByCodePoints(0,40)):name;
     }
     private String localAddress(){
         ConnectivityManager cm=getSystemService(ConnectivityManager.class);

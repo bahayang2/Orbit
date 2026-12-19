@@ -40,6 +40,7 @@ public final class Invite {
     private static String clean(String value){
         String text=value.replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"," ").trim();
         if(text.isEmpty())return "電視";
-        return text.length()>40?text.substring(0,40):text;
+        return text.codePointCount(0,text.length())>40
+            ?text.substring(0,text.offsetByCodePoints(0,40)):text;
     }
 }
