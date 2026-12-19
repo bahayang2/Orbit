@@ -39,6 +39,7 @@ final class Words {
         this.media=media;
         BufferedReader r=new BufferedReader(new InputStreamReader(in,"UTF-8"));
         for(String line;(line=r.readLine())!=null;){
+            if(line.isEmpty())continue;
             char c=line.charAt(0);
             if(phoneme(c)){
                 buckets.computeIfAbsent(c,k->new ArrayList<>()).add(line);
@@ -70,8 +71,11 @@ final class Words {
     static int match(String code,String line){
         int i=0;
         for(int j=0;j<code.length();j++){
+            if(i>=line.length())return -1;
             char c=code.charAt(j);
-            if(tone(line.charAt(i))&&!tone(c))i++;
+            if(tone(line.charAt(i))&&!tone(c)){
+                if(++i>=line.length())return -1;
+            }
             if(line.charAt(i)!=c)return -1;
             i++;
         }
@@ -97,7 +101,7 @@ final class Words {
                 :buckets.getOrDefault(firstSound,Collections.emptyList());
         for(String line:lines){
             int i=match(code,line);
-            if(i<0)continue;
+            if(i<0||i>=line.length())continue;
             if(tone(line.charAt(i)))next.set(line.charAt(i++));
             if(line.charAt(i)==' ')exact.add(line.substring(i+1));
             else{
