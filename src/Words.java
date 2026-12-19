@@ -39,12 +39,14 @@ final class Words {
         this.media=media;
         BufferedReader r=new BufferedReader(new InputStreamReader(in,"UTF-8"));
         for(String line;(line=r.readLine())!=null;){
-            if(line.isEmpty())continue;
+            if(line.length()<2)continue;
             char c=line.charAt(0);
             if(phoneme(c)){
+                int at=tone(line.charAt(1))?2:1;
+                if(at>=line.length())continue;
                 buckets.computeIfAbsent(c,k->new ArrayList<>()).add(line);
                 // The second typed sound can skip a tone on the first syllable.
-                char second=line.charAt(tone(line.charAt(1))?2:1);
+                char second=line.charAt(at);
                 if(phoneme(second))pairs.computeIfAbsent(pair(c,second),k->new ArrayList<>()).add(line);
             }
             else follow.put(line.substring(0,1),line.substring(2).split(" "));
