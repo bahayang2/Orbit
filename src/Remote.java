@@ -135,7 +135,7 @@ final class Remote {
                             String first=wire.receive();
                             expire.cancel(false);
                             if(first.equals("CHECK")){
-                                socket.setSoTimeout(6500);
+                                socket.setSoTimeout(Wire.IDLE_TIMEOUT_MS);
                                 String initial=dispatch(socket,"CHECK");
                                 wire.send(initial);
                                 if(!closed&&!initial.equals("OFF")){

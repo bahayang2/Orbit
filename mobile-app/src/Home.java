@@ -17,6 +17,9 @@ import static tw.local.orbitphone.Style.*;
 public final class Home extends Activity {
     private static final int SCAN=1, LIMIT=65536;
     private String address,secret,token,lastTarget;
+    private String destination="",destinationApp="";
+    private String draftApp;
+    private android.app.AlertDialog confirmation;
     private int generation,bytes;
     private boolean foreground,sending,joining;
     private TextView status,count,notice;
@@ -105,6 +108,8 @@ public final class Home extends Activity {
             public void beforeTextChanged(CharSequence s,int start,int count,int after){}
             public void onTextChanged(CharSequence s,int start,int before,int count){}
             public void afterTextChanged(Editable s){
+                if(s.length()==0)draftApp=null;
+                else if(draftApp==null)draftApp=token==null?"":destinationApp;
                 bytes=s.toString().getBytes(StandardCharsets.UTF_8).length;
                 refresh();
             }
@@ -159,6 +164,8 @@ public final class Home extends Activity {
         super.onPause();
     }
     private void closeLink(){
+        dismissConfirmation();
+        if(bytes>0)draftApp="";
         if(callback!=null){
             getSystemService(ConnectivityManager.class).unregisterNetworkCallback(callback);
             callback=null;
@@ -256,30 +263,52 @@ public final class Home extends Activity {
         getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(callback);
     }
     private void showState(String host,String reply){
+            dismissConfirmation();
+            String previous=token;
             token=null;
-            if(reply.matches("READY [0-9a-f]{32}")){
+            if(reply.startsWith("READY ")){
                 if(!address.equals(host)){address=host;PairStore.rememberHost(this,address);}
-                token=reply.substring(6);
+                String[] fields=reply.split("\n",4);
+                token=fields[0].substring(6);
+                destinationApp=fields[1];
+                destination=fields[2]+" · "+fields[3];
                 if(lastTarget!=null&&!lastTarget.equals(token)&&bytes>0)
                     notice.setText("電視已切換輸入欄。請確認新位置後再送出。");
                 else if(lastTarget==null)notice.setText("確認電視上的輸入位置後再送出。");
                 lastTarget=token;
             }
-            if(token==null)pending.clear();
+            if(token==null||!token.equals(previous))pending.clear();
             String label;
             switch(reply){
+                case "BLOCKED":label="私人欄位 · 請用電視鍵盤輸入";break;
                 case "BUSY":label="請先完成電視選字";break;
                 case "OFF":label="電視鍵盤已關閉";break;
                 case "REVOKED":label="電視已撤銷配對，請重新掃描";break;
                 case "CONNECTING":case "DISCONNECTED":label="連線中斷，正在重新連線…";break;
                 case "WAITING":label="等候連線，請確認網路和電視鍵盤";break;
-                default:label="電視鍵盤已就緒";
+                default:label=token==null?"等待電視鍵盤":destination+" · 已就緒";
             }
             status.setText(label);
             refresh();
     }
+    private void dismissConfirmation(){
+        if(confirmation!=null){confirmation.dismiss();confirmation=null;}
+    }
     private void send(Wire.Edit edit){
         if(!(edit==null?send:edits[edit.ordinal()]).isEnabled())return;
+        if(edit==null&&(!destinationApp.equals(draftApp)||destinationApp.equals("unknown"))){
+            String expected=token;
+            String text=draft.getText().toString();
+            confirmation=new android.app.AlertDialog.Builder(this)
+                .setTitle("確認送出位置")
+                .setMessage("要將手機草稿送到「"+destination+"」嗎？\n"+destinationApp)
+                .setNegativeButton("取消",null)
+                .setPositiveButton("確認送出",(dialog,which)->{
+                    if(foreground&&send.isEnabled()&&expected.equals(token)&&text.contentEquals(draft.getText()))
+                        transmit();
+                }).show();
+            return;
+        }
         if(edit!=null){
             pending.addLast(edit);
             if(sending){refresh();return;}
@@ -312,7 +341,8 @@ public final class Home extends Activity {
                 if(reply.equals("BOUNDARY"))notice.setText("已到文字邊界。");
             }else{
                 pending.clear();
-                if("STALE".equals(reply))notice.setText("電視已切換輸入欄，未送出。請確認新位置後再送。");
+                if("BLOCKED".equals(reply))notice.setText("私人欄位不接受手機輸入。");
+                else if("STALE".equals(reply))notice.setText("電視已切換輸入欄，未送出。請確認新位置後再送。");
                 else if("BUSY".equals(reply))notice.setText("電視忙碌中，請完成選字後再送。");
                 else if("FAILED".equals(reply)||"OFF".equals(reply))notice.setText("電視無法執行，請確認輸入欄。");
                 else notice.setText("無法確認是否送達。請核對電視畫面，以免重複輸入。");

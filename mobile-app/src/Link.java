@@ -21,7 +21,8 @@ final class Link {
     private int attempt,failures;
     private boolean retried,resuming;
     private volatile boolean stopped;
-    private ScheduledFuture<?> retry,deadline,heartbeat;
+    private ScheduledFuture<?> retry,deadline,heartbeat,pongTimeout;
+    private long lastActivity;
 
     Link(String host,String secret,Listener listener){
         this.host=host;
@@ -78,15 +79,15 @@ final class Link {
             Wire candidate=new Wire(socket,secret,false);
             candidate.send("CHECK");
             String initial=candidate.receive();
-            if(!initial.matches("READY [0-9a-f]{32}|BUSY|OFF"))return;
-            socket.setSoTimeout(2200);
+            if(!initial.matches("READY [0-9a-f]{32}\\n[^\\n]+\\n[^\\n]+\\n[^\\n]+|BUSY|OFF|BLOCKED"))return;
+            socket.setSoTimeout(Wire.IDLE_TIMEOUT_MS);
             if(!post(()->{
                 if(stopped||n!=attempt||wire!=null){candidate.close();return;}
                 retry.cancel(false);
                 wire=candidate;
                 host=address;
                 failures=0;
-                heartbeat=control.scheduleWithFixedDelay(()->write("PING"),900,900,TimeUnit.MILLISECONDS);
+                activity();
                 state(initial);
                 if(resuming){
                     resuming=false;
@@ -101,6 +102,22 @@ final class Link {
         }catch(IOException|GeneralSecurityException|SecurityException lost){
             post(()->{if(n==attempt&&wire!=null&&host.equals(address))disconnect("DISCONNECTED");});
         }
+    }
+    static int interval(long idleMs){
+        return idleMs>=60000?10000:idleMs>=10000?3000:1000;
+    }
+    private void activity(){
+        lastActivity=System.nanoTime();
+        schedulePing();
+    }
+    private void schedulePing(){
+        if(heartbeat!=null)heartbeat.cancel(false);
+        long idle=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-lastActivity);
+        heartbeat=control.schedule(()->{
+            if(wire==null||stopped||request!=null)return;
+            write("PING");
+            pongTimeout=control.schedule(()->disconnect("DISCONNECTED"),2200,TimeUnit.MILLISECONDS);
+        },interval(idle),TimeUnit.MILLISECONDS);
     }
     private void write(String message){
         Wire current=wire;
@@ -118,6 +135,7 @@ final class Link {
         ready=null;
         if(retry!=null)retry.cancel(false);
         if(heartbeat!=null)heartbeat.cancel(false);
+        if(pongTimeout!=null)pongTimeout.cancel(false);
         if(wire!=null){wire.close();wire=null;}
         listener.state(host,reason);
         if(request!=null){
@@ -135,11 +153,15 @@ final class Link {
     }
     private void state(String status){
         if(status.equals("OFF")||status.equals("REVOKED")){disconnect(status);return;}
-        ready=status.startsWith("READY ")?status.substring(6):null;
+        ready=status.startsWith("READY ")?status.substring(6,38):null;
         listener.state(host,status);
     }
     private void receive(String event){
-        if(event.equals("PONG"))return;
+        if(event.equals("PONG")){
+            if(pongTimeout!=null)pongTimeout.cancel(false);
+            schedulePing();
+            return;
+        }
         if(event.startsWith("STATE ")){state(event.substring(6));return;}
         if(request!=null&&event.startsWith(id+" "))finish(event.substring(33));
         else disconnect("DISCONNECTED");
@@ -148,6 +170,7 @@ final class Link {
         post(()->{
             if(!editor.equals(ready)||wire==null){listener.result("STALE");return;}
             target=editor;
+            if(heartbeat!=null)heartbeat.cancel(false);
             id=Wire.token();
             request=id+" "+command;
             retried=false;
@@ -162,6 +185,7 @@ final class Link {
         resuming=false;
         deadline.cancel(false);
         request=target=id=null;
+        if(wire!=null)activity();
         listener.result(result);
     }
 }

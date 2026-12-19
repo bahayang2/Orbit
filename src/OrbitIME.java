@@ -187,10 +187,43 @@ public class OrbitIME extends InputMethodService {
     }
     private InputConnection phoneTarget;
     private EditorInfo phoneEditor;
+    private String phoneDescription;
+    private static boolean privateEditor(EditorInfo info){
+        int cls=info.inputType&InputType.TYPE_MASK_CLASS;
+        int variation=info.inputType&InputType.TYPE_MASK_VARIATION;
+        return (info.imeOptions&EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)!=0||
+            (cls==InputType.TYPE_CLASS_NUMBER&&variation==InputType.TYPE_NUMBER_VARIATION_PASSWORD)||
+            (cls==InputType.TYPE_CLASS_TEXT&&(variation==InputType.TYPE_TEXT_VARIATION_PASSWORD||
+                variation==InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD||
+                variation==InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD));
+    }
+    private String describeEditor(EditorInfo info){
+        String pkg=info.packageName;
+        if(pkg==null||pkg.isEmpty())return "unknown\n未知 App\n一般文字";
+        String name=pkg;
+        android.content.pm.PackageManager pm=getPackageManager();
+        try{
+            String label=pm.getApplicationLabel(pm.getApplicationInfo(pkg,0)).toString()
+                .replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"," ").trim();
+            if(!label.isEmpty()&&label.length()<=64)name=label;
+        }catch(android.content.pm.PackageManager.NameNotFoundException|SecurityException unavailable){
+            // A package hidden by Android's visibility rules still has a stable package name.
+        }
+        int cls=info.inputType&InputType.TYPE_MASK_CLASS;
+        String type;
+        if((info.imeOptions&EditorInfo.IME_MASK_ACTION)==EditorInfo.IME_ACTION_SEARCH)type="搜尋";
+        else if(cls==InputType.TYPE_CLASS_NUMBER)type="數字";
+        else if(cls==InputType.TYPE_CLASS_PHONE)type="電話";
+        else if(cls==InputType.TYPE_CLASS_DATETIME)type="日期時間";
+        else if((info.inputType&InputType.TYPE_TEXT_FLAG_MULTI_LINE)!=0)type="多行文字";
+        else type="一般文字";
+        return pkg+"\n"+name+"\n"+type;
+    }
     private void stopPhone(){
         Remote.stopInput();
         phoneTarget=null;
         phoneEditor=null;
+        phoneDescription=null;
     }
     @Override public void onStartInput(EditorInfo info,boolean restarting){
         stopPhone();
@@ -215,6 +248,7 @@ public class OrbitIME extends InputMethodService {
         if(info.inputType!=InputType.TYPE_NULL&&getCurrentInputConnection()!=null){
             phoneTarget=getCurrentInputConnection();
             phoneEditor=info;
+            if(!privateEditor(info))phoneDescription=describeEditor(info);
             Remote.restore(this);
             Remote.start(this);
         }
@@ -224,8 +258,9 @@ public class OrbitIME extends InputMethodService {
         if(!sessionActive||board==null||!isInputViewShown()||phoneTarget==null||
                 phoneTarget!=getCurrentInputConnection()||phoneEditor!=getCurrentInputEditorInfo())
             return "OFF";
+        if(phoneDescription==null||privateEditor(phoneEditor))return "BLOCKED";
         if(confirming||board.expanded)return "BUSY";
-        if(request.equals("CHECK"))return "READY "+token;
+        if(request.equals("CHECK"))return "READY "+token+"\n"+phoneDescription;
         if(request.startsWith("EDIT ")){
             Wire.Edit edit=Wire.Edit.parse(token,request);
             if(edit==null)return "STALE";

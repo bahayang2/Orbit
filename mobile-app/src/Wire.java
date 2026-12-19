@@ -11,6 +11,7 @@ import javax.crypto.spec.*;
 
 public final class Wire {
     public static final int PORT=42861;
+    public static final int IDLE_TIMEOUT_MS=16000;
     public enum Edit {
         LEFT, RIGHT, BACKSPACE;
         public String request(String target){return "EDIT "+target+"\n"+name();}
