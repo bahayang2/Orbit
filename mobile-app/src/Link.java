@@ -143,7 +143,7 @@ final class Link {
             if(retried||reason.equals("OFF")||reason.equals("REVOKED"))finish("UNKNOWN");
             else{
                 retried=resuming=true;
-                deadline.cancel(false);
+                if(deadline!=null)deadline.cancel(false);
                 deadline=control.schedule(()->finish("UNKNOWN"),2900,TimeUnit.MILLISECONDS);
             }
         }
@@ -183,7 +183,7 @@ final class Link {
     }
     private void finish(String result){
         resuming=false;
-        deadline.cancel(false);
+        if(deadline!=null)deadline.cancel(false);
         request=target=id=null;
         if(wire!=null)activity();
         listener.result(result);
