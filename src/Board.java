@@ -411,7 +411,7 @@ final class Board extends View {
             }else if("ˊˇˋ˙".contains(v)||v.equals("⌫")||v.equals("⇧")||v.equals("←")||v.equals("→")||arrow)
                 icon(c,v,x,y,step*.49f,fg);
             else if(v.equals("空白")){
-                String s=!ime.code.isEmpty()?"選取  "+ime.choices[ime.page*OrbitIME.COUNT]:ime.symbols?"空白":ime.zh?"中文（台灣）":"English";
+                String s=!ime.code.isEmpty()&&ime.choices.length>0?"選取  "+ime.choices[ime.page*OrbitIME.COUNT]:ime.symbols?"空白":ime.zh?"中文（台灣）":"English";
                 text(c,s,x,y,step*(phone?.35f:.34f),max,sel?fg:mute,true);
             }else if(action){
                 String s=ime.action();

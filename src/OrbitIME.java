@@ -467,7 +467,7 @@ public class OrbitIME extends InputMethodService {
             case "符號":case "返回":settle();symbols=!symbols;board.reset();break;
             case "⇧":if(caps){caps=shift=false;}else if(shift){caps=true;shift=false;}else shift=true;break;
             case "⌫":erase();return;
-            case "空白":if(!code.isEmpty())select(page*COUNT);else{clearCandidates();emit(" ");}break;
+            case "空白":if(!code.isEmpty()&&choices.length>0)select(page*COUNT);else{clearCandidates();emit(" ");}break;
             case "選字":if(choices.length>0)board.openGrid();else hint="先輸入注音，再選字";break;
             case "重選":reselect();break;
             case "送出":submit();break;
