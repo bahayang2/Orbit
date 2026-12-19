@@ -78,10 +78,10 @@ public class OrbitIME extends InputMethodService {
     void readStyle(){
         dark=style.getBoolean("dark",false);
         dynamic=style.getBoolean("dynamic",true);
-        focusColor=Customize.COLORS[style.getInt("focus",0)];
-        heightScale=style.getInt("height",1);
-        textScale=style.getInt("font",1);
-        gapScale=style.getInt("gap",1);
+        focusColor=Customize.COLORS[Math.max(0,Math.min(3,style.getInt("focus",0)))];
+        heightScale=Math.max(0,Math.min(3,style.getInt("height",1)));
+        textScale=Math.max(0,Math.min(3,style.getInt("font",1)));
+        gapScale=Math.max(0,Math.min(3,style.getInt("gap",1)));
     }
     private String countKey(String word){
         return Integer.toHexString((code+"|"+word).hashCode());
