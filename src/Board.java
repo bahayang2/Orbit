@@ -432,6 +432,7 @@ final class Board extends View {
     }
     @Override public boolean onTouchEvent(MotionEvent e){
         int action=e.getActionMasked();
+        if(expanded&&ime.choices.length==0){closeGrid();return true;}
         if(expanded){
             if(action==MotionEvent.ACTION_UP){
                 float y=e.getY()/(getHeight()/5.4f);
