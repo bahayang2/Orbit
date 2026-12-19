@@ -7,6 +7,7 @@ import android.view.*;
 import android.view.inputmethod.*;
 import java.io.*;
 import java.util.*;
+import tw.local.orbitphone.Wire;
 
 public class OrbitIME extends InputMethodService {
     private Words words;
@@ -224,6 +225,19 @@ public class OrbitIME extends InputMethodService {
             return "OFF";
         if(confirming||board.expanded)return "BUSY";
         if(request.equals("CHECK"))return "READY "+token;
+        if(request.startsWith("EDIT ")){
+            Wire.Edit edit=Wire.Edit.parse(token,request);
+            if(edit==null)return "STALE";
+            hint="";
+            switch(edit){
+                case BACKSPACE:erase();break;
+                case LEFT:case RIGHT:
+                    board.leaveCandidates();
+                    if(!moveCursor(edit==Wire.Edit.LEFT?-1:1))return "FAILED";
+                    break;
+            }
+            return "EDITED";
+        }
         String prefix="TEXT "+token+"\n";
         if(!request.startsWith(prefix))return "STALE";
         String text=request.substring(prefix.length());
@@ -349,12 +363,33 @@ public class OrbitIME extends InputMethodService {
         }else eraseText();
         if(board.expanded||board.row==0)board.leaveCandidates();refresh();
     }
-    void moveCursor(int step){
+    boolean moveCursor(int step){
         settle();
+        boolean moved=true;
         if(play){
             if((step<0&&cursor>0)||(step>0&&cursor<draft.length()))cursor=draft.offsetByCodePoints(cursor,step);
-        }else sendDownUpKeyEvents(step<0?21:22);
+        }else{
+            InputConnection ic=getCurrentInputConnection();
+            if(ic==null)moved=false;
+            else{
+                ExtractedText text=secure?null:ic.getExtractedText(new ExtractedTextRequest(),0);
+                if(text==null||text.text==null||text.selectionStart<0||text.selectionEnd<0||
+                        Math.max(text.selectionStart,text.selectionEnd)>text.text.length()){
+                    sendDownUpKeyEvents(step<0?21:22);
+                }else{
+                    int at=step<0?Math.min(text.selectionStart,text.selectionEnd)
+                            :Math.max(text.selectionStart,text.selectionEnd);
+                    if(text.selectionStart==text.selectionEnd){
+                        if((step<0&&at>0)||(step>0&&at<text.text.length()))
+                            at=Character.offsetByCodePoints(text.text,at,step);
+                    }
+                    int position=text.startOffset+at;
+                    moved=ic.setSelection(position,position);
+                }
+            }
+        }
         refresh();
+        return moved;
     }
     private void submit(){
         InputConnection ic=getCurrentInputConnection();

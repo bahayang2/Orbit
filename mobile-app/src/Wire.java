@@ -11,6 +11,14 @@ import javax.crypto.spec.*;
 
 public final class Wire {
     public static final int PORT=42861;
+    public enum Edit {
+        LEFT, RIGHT, BACKSPACE;
+        public String request(String target){return "EDIT "+target+"\n"+name();}
+        public static Edit parse(String target,String message){
+            for(Edit edit:values())if(edit.request(target).equals(message))return edit;
+            return null;
+        }
+    }
     private static final SecureRandom random=new SecureRandom();
     private static byte[] randomBytes(int size){
         byte[] bytes=new byte[size];

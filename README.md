@@ -1,15 +1,17 @@
-# 星環注音 TV 1.7.1
+# 星環注音 TV 1.8
 
 Android 8.0 以上的輸入法，套件名稱為 tw.local.orbitime。已在 Android 11 當貝 MAX1 實測。安裝後開啟「星環注音 TV」，從「啟用鍵盤」允許輸入法，再用「切換輸入法」選擇星環注音 TV。在試打欄按 OK 開啟鍵盤。「鍵盤設定」中的高度、字體大小、焦點顏色、按鍵間距和深淺色會在下次開啟鍵盤時生效。
 
 ## 手機輸入（預設關閉）
 
-1. 安裝 `build/OrbitTV.apk` 和 `mobile-app/build/OrbitPhone.apk`。兩台裝置須在能彼此連線的可信任區域網路內，不需要雲端帳號。請勿把連接埠轉發到網際網路。
-2. 首次使用或先前配對失敗時，在電視首頁選「手機輸入」。手機「星環手機輸入」1.2.1 按「掃描 QR Code」，允許相機，將整個圖案對準鏡頭。配對碼僅限一次，兩分鐘後失效，請勿分享。若拒絕權限，請到手機設定允許相機後重試。
+1. 安裝 `build/OrbitTV-1.8.apk` 和 `mobile-app/build/OrbitPhone-1.3.1.apk`。兩台裝置須在能彼此連線的可信任區域網路內，不需要雲端帳號。請勿把連接埠轉發到網際網路。
+2. 首次使用或先前配對失敗時，在電視首頁選「手機輸入」。手機「星環手機輸入」1.3.1 按「掃描 QR Code」，允許相機，將整個圖案對準鏡頭。配對碼僅限一次，兩分鐘後失效，請勿分享。若拒絕權限，請到手機設定允許相機後重試。
 3. 電視顯示「已記住配對」後按「完成」。往後只需在電視叫出星環鍵盤並在手機開啟 App，不必再次掃碼。手機在前景會定期確認鍵盤，顯示就緒後可輸入或貼上文字，按「送到電視」。
 4. 電視不用切換語言。一般欄位由原輸入連線提交，會取代選取範圍；Google Play 搜尋則先插入本機草稿，再於電視按「搜尋」。不會自動提交尚未選定的注音。展開選字或按住確認時，先完成操作再檢查。
 5. 切換欄位、收起重開鍵盤或連線失敗後，手機會在送出失敗時保留草稿並重新檢查。請確認目標再按送出。手機不自動重送；若未收到確認，先查看電視，以免重複。接收確認不保證第三方 App 未過濾或截短文字。每次最多 65,536 UTF-8 位元組，Play 草稿另限 65,536 個 UTF-16 單位。
 6. 手機「解除配對」清除手機上的金鑰及草稿；電視首頁「手機：開」→「關閉並撤銷」使電視金鑰失效。換手機、移除 App、清除資料或金鑰失效後請重新配對。重新配對會撤銷舊授權。請勿傳送密碼。
+
+**編輯電視文字**：請同時更新電視與手機。鍵盤就緒後，在「送到電視」下方按「左移」「右移」或「退格」。手機草稿可以留空，也不會被這三個操作送出或清除。左右鍵會將選取範圍收合到對應端點；退格刪除選取內容或游標前一字。注音組字時退格先刪一個注音，左右鍵則和本機鍵盤一樣先選定當頁首個候選字。Google Play 搜尋只編輯電視草稿，不會自動搜尋。
 
 `PairStore.java` 優先以 Android Keystore 的 AES-GCM 金鑰加密保存授權，不保存草稿。僅電視端在建立新授權時若 Keystore 不可用，才改用隨機 AES 金鑰，分開存放在 App 私有、不備份的目錄。此備援依賴系統沙箱，不能防止有權讀取整個 App 資料目錄的人取得金鑰。撤銷會移除備援金鑰。若既有授權無法讀取，請先重啟，勿直接覆蓋。
 
@@ -40,9 +42,9 @@ Android 8.0 以上的輸入法，套件名稱為 tw.local.orbitime。已在 Andr
 
 ## Build
 
-PowerShell 7.3+，JDK 17，Android SDK Platform 30 及 Build Tools 36.0.0。設定 JAVA_HOME 與 ANDROID_HOME。執行 ./build.ps1 產生未簽署的 build/aligned.apk。若提供 ORBIT_KEY 金鑰庫路徑和 ORBIT_PASS 環境變數，會另外簽署 build/OrbitTV.apk。原始碼不附私人簽署金鑰。更新必須使用原簽章。
+PowerShell 7.3+，JDK 17，Android SDK Platform 30 及 Build Tools 36.0.0。設定 JAVA_HOME 與 ANDROID_HOME。執行 `./build.ps1` 產生 `build/OrbitTV-<版本>-unsigned.apk`。若提供 ORBIT_KEY 金鑰庫路徑和 ORBIT_PASS 環境變數，會另外簽署 `build/OrbitTV-<版本>.apk`。兩端檔名的版本取自各自 AndroidManifest.xml 的 `android:versionName`。原始碼不附私人簽署金鑰。更新必須使用原簽章。
 
-手機端 `tw.local.orbitphone` 可單獨建置。使用相同 SDK 與簽署環境，在專案根目錄執行 `./mobile-app/build.ps1` 或 `bash mobile-app/build.sh`。未提供簽署設定時只產生 `mobile-app/build/aligned.apk`。兩端安裝前都應核對簽署檔是本次產物。電視端建置請保留 `mobile-app/src/` 下的 `Wire.java`、`Invite.java`、`PairStore.java`、`Discovery.java` 及 `mobile-app/libs/`、`mobile-app/notices/`。兩端共用 ZXing Core 3.5.4（Apache 2.0）。
+手機端 `tw.local.orbitphone` 可單獨建置。使用相同 SDK 與簽署環境，在專案根目錄執行 `./mobile-app/build.ps1` 或 `bash mobile-app/build.sh`。產物為 `mobile-app/build/OrbitPhone-<版本>-unsigned.apk`，提供簽署設定時另產生 `mobile-app/build/OrbitPhone-<版本>.apk`。兩端安裝前都應核對簽署檔是本次產物。電視端建置請保留 `mobile-app/src/` 下的 `Wire.java`、`Invite.java`、`PairStore.java`、`Discovery.java` 及 `mobile-app/libs/`、`mobile-app/notices/`。兩端共用 ZXing Core 3.5.4（Apache 2.0）。
 
     javac -encoding UTF-8 -d build/tests src/Media.java src/Words.java src/English.java tests/TestWords.java
     java -cp build/tests tw.local.orbitime.TestWords

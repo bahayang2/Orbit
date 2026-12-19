@@ -21,6 +21,8 @@ public final class Home extends Activity {
     private LinearLayout input;
     private EditText draft;
     private Button scan,send,forget;
+    private final Button[] edits=new Button[Wire.Edit.values().length];
+    private final java.util.ArrayDeque<Wire.Edit> pending=new java.util.ArrayDeque<>();
     private final Runnable check=this::checkTarget;
 
     @Override public void onCreate(Bundle state){
@@ -65,8 +67,21 @@ public final class Home extends Activity {
         count=ui.line("",NOTE,MUTED);
         count.setGravity(Gravity.END);
         ui.add(input,count,XS);
-        send=ui.button("送到電視",true,v->sendText());
+        send=ui.button("送到電視",true,v->send(null));
         ui.add(input,send,SM);
+        LinearLayout controls=new LinearLayout(this);
+        String[] labels={"← 左移","→ 右移","⌫ 退格"};
+        for(Wire.Edit edit:Wire.Edit.values()){
+            int i=edit.ordinal();
+            Button button=ui.button(labels[i],false,v->send(edit));
+            button.setPadding(ui.dp(XS),ui.dp(MD),ui.dp(XS),ui.dp(MD));
+            button.setContentDescription("電視"+labels[i].substring(2));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);
+            if(i>0)lp.leftMargin=ui.dp(SM);
+            controls.addView(button,lp);
+            edits[i]=button;
+        }
+        ui.add(input,controls,SM);
         ui.add(input,ui.line("已記住這台電視。草稿不會儲存，請勿傳送密碼。",NOTE,MUTED),MD);
         scan=ui.button("",true,v->{
             if(!joining&&!sending)startActivityForResult(new Intent(this,Scan.class),SCAN);
@@ -115,7 +130,10 @@ public final class Home extends Activity {
         forget.setEnabled(!sending);
         scan.setText(linked?"重新掃描":"掃描 QR Code");
         scan.setEnabled(!joining&&!sending);
-        send.setEnabled(linked&&!sending&&token!=null&&bytes>0&&bytes<=LIMIT);
+        boolean ready=linked&&foreground&&!joining&&token!=null;
+        boolean editing=!pending.isEmpty();
+        for(Button button:edits)button.setEnabled(ready&&(!sending||editing)&&pending.size()<12);
+        send.setEnabled(ready&&!sending&&bytes>0&&bytes<=LIMIT);
         count.setText((bytes>LIMIT?"超出上限  ":"")+bytes+" / "+LIMIT+" 位元組");
         count.setTextColor(bytes>LIMIT?ERROR:MUTED);
     }
@@ -135,6 +153,7 @@ public final class Home extends Activity {
         status.removeCallbacks(check);
         if(checking){generation++;checking=false;}
         token=null;
+        pending.clear();
         refresh();
         super.onPause();
     }
@@ -234,26 +253,41 @@ public final class Home extends Activity {
             refresh();
         });
     }
-    private void sendText(){
-        if(!send.isEnabled())return;
+    private void send(Wire.Edit edit){
+        if(!(edit==null?send:edits[edit.ordinal()]).isEnabled())return;
+        if(edit!=null){
+            pending.addLast(edit);
+            if(sending){refresh();return;}
+        }
         status.removeCallbacks(check);
         if(checking){generation++;checking=false;}
-        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(draft.getWindowToken(),0);
-        String host=address,key=secret,target=token,text=draft.getText().toString();
+        transmit();
+    }
+    private void transmit(){
+        Wire.Edit edit=pending.peekFirst();
+        boolean typing=edit==null;
+        if(typing)getSystemService(InputMethodManager.class).hideSoftInputFromWindow(draft.getWindowToken(),0);
+        String host=address,key=secret,text=typing?draft.getText().toString():null;
+        String request=typing?"TEXT "+token+"\n"+text:edit.request(token);
         sending=true;
-        notice.setText("正在送出文字…");
+        notice.setText(typing?"正在送出文字…":"正在操作電視…");
         refresh();
-        network(()->Wire.request(host,key,"TEXT "+target+"\n"+text),reply->{
+        network(()->Wire.request(host,key,request),reply->{
             sending=false;
-            if("OK".equals(reply)||"DRAFT".equals(reply)){
-                if(text.contentEquals(draft.getText()))draft.setText("");
-                notice.setText("OK".equals(reply)?"電視已接收文字。":"已放入電視草稿，請在電視按「搜尋」。");
+            if(typing?("OK".equals(reply)||"DRAFT".equals(reply)):"EDITED".equals(reply)){
+                if(!typing){
+                    pending.pollFirst();
+                    if(!pending.isEmpty()){transmit();return;}
+                }
+                if(typing&&text.contentEquals(draft.getText()))draft.setText("");
+                notice.setText(!typing?"電視已接收操作。":"OK".equals(reply)?"電視已接收文字。":"已放入電視草稿，請在電視按「搜尋」。");
                 if(foreground)status.postDelayed(check,2000);
             }else{
+                pending.clear();
                 token=null;
                 if("STALE".equals(reply))notice.setText("電視已切換輸入欄，未送出。請確認新位置後再送。");
                 else if("BUSY".equals(reply))notice.setText("電視忙碌中，請完成選字後再送。");
-                else if("FAILED".equals(reply)||"OFF".equals(reply))notice.setText("電視未接收文字，請確認輸入欄。");
+                else if("FAILED".equals(reply)||"OFF".equals(reply))notice.setText("電視無法執行，請確認輸入欄。");
                 else notice.setText("無法確認是否送達。請核對電視畫面，以免重複輸入。");
                 status.setText("正在重新連線…");
                 checkTarget();

@@ -57,7 +57,7 @@ final class Style {
         v.setBackground(states(SURFACE));v.setMinHeight(dp(TOUCH));
         v.setPadding(dp(LG),dp(MD),dp(LG),dp(MD));
         v.setGravity(Gravity.START|(multi?Gravity.TOP:Gravity.CENTER_VERTICAL));
-        if(multi)v.setMinLines(4);
+        if(multi)v.setMinLines(6);
         return v;
     }
     Button button(String text,boolean primary,View.OnClickListener action){

@@ -17,13 +17,19 @@ qr="$root/libs/core-3.5.4.jar"
 javac -encoding UTF-8 --release 8 -classpath "$jar:$qr" -d "$tmp" "$root"/src/*.java
 java -cp "$tools/lib/d8.jar" com.android.tools.r8.D8 --min-api 26 --lib "$jar" \
     --output "$tmp" "$tmp"/tw/local/orbitphone/*.class "$qr"
-"$tools/aapt" package -f -M "$root/AndroidManifest.xml" -S "$root/res" -A "$root/notices" -I "$jar" -F "$tmp/unsigned.apk"
-(cd "$tmp" && "$tools/aapt" add unsigned.apk classes.dex)
-"$tools/zipalign" -f 4 "$tmp/unsigned.apk" "$out/aligned.apk"
-echo "$out/aligned.apk (unsigned)"
+"$tools/aapt" package -f -M "$root/AndroidManifest.xml" -S "$root/res" -A "$root/notices" -I "$jar" -F "$tmp/package.ap_"
+(cd "$tmp" && "$tools/aapt" add package.ap_ classes.dex)
+badging=$("$tools/aapt" dump badging "$tmp/package.ap_")
+if [[ ! $badging =~ versionName=\'([0-9][0-9A-Za-z._+-]*)\' ]]; then
+    echo 'Invalid android:versionName' >&2
+    exit 1
+fi
+base="$out/OrbitPhone-${BASH_REMATCH[1]}"
+"$tools/zipalign" -f 4 "$tmp/package.ap_" "$base-unsigned.apk"
+echo "$base-unsigned.apk (unsigned)"
 if [[ -n ${ORBIT_KEY:-} ]]; then
     java -jar "$tools/lib/apksigner.jar" sign --ks "$ORBIT_KEY" --ks-pass env:ORBIT_PASS \
-        --out "$out/OrbitPhone.apk" "$out/aligned.apk"
-    java -jar "$tools/lib/apksigner.jar" verify "$out/OrbitPhone.apk"
-    echo "$out/OrbitPhone.apk (signed)"
+        --out "$base.apk" "$base-unsigned.apk"
+    java -jar "$tools/lib/apksigner.jar" verify "$base.apk"
+    echo "$base.apk (signed)"
 fi
