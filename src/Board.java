@@ -99,7 +99,10 @@ final class Board extends View {
         expanded=false;
         if(row==0){row=savedRow;col=savedCol;anchor=-1;}
     }
-    String key(){return rows.isEmpty()?"":rows.get(row).get(col).value;}
+    String key(){
+        if(row<0||row>=rows.size()||col<0||col>=rows.get(row).size())return "";
+        return rows.get(row).get(col).value;
+    }
     void activate(){
         if(expanded){ime.select(gridIndex);return;}
         if(!rows.isEmpty()&&(row==0||!ime.blocked(key())))ime.tap(key());
