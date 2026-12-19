@@ -9,20 +9,44 @@ final class English {
         "YouTube Music Disney+ YouTubeTV SmartTubeNext Chromecast PlayStation HDMI IPTV AirPlay").split(" ");
     static final String[] ENDINGS={".com",".tw",".com.tw",".net",".org",".edu.tw",".gov.tw",".io",".co",".tv",
             "@gmail.com","@outlook.com","@hotmail.com","@yahoo.com.tw","@icloud.com","@yahoo.com"};
-    private final TreeMap<String,String> dictionary=new TreeMap<>();
-    private void add(String word,int level){
-        dictionary.putIfAbsent(word.toLowerCase(Locale.US),(char)(level+32)+word);
+    private static final int LIMIT=48;
+    private final Map<String,List<String>> prefixes=new HashMap<>();
+    private final int size;
+    private static class Builder {
+        final Set<String> seen=new HashSet<>();
+        final Map<Integer,List<String>> groups=new TreeMap<>();
+        void add(String word,int level){
+            if(!seen.add(word.toLowerCase(Locale.US)))return;
+            // Lower frequency tier comes first, then shorter words, then spelling.
+            int rank=(level<<16)+word.length();
+            groups.computeIfAbsent(rank,k->new ArrayList<>()).add(word);
+        }
     }
     English(InputStream in)throws IOException{
-        for(String w:ENDINGS)add(w,0);
-        for(String w:TOP)add(w,1);
+        Builder dictionary=new Builder();
+        for(String w:ENDINGS)dictionary.add(w,0);
+        for(String w:TOP)dictionary.add(w,1);
         BufferedReader r=new BufferedReader(new InputStreamReader(in,"UTF-8"));
         for(String line;(line=r.readLine())!=null;){
             int tab=line.indexOf('\t');
-            if(tab>0)add(line.substring(0,tab),Integer.parseInt(line.substring(tab+1)));
+            if(tab>0)dictionary.add(line.substring(0,tab),Integer.parseInt(line.substring(tab+1)));
+        }
+        size=dictionary.seen.size();
+        for(List<String> group:dictionary.groups.values()){
+            group.sort(String.CASE_INSENSITIVE_ORDER);
+            index(group);
         }
     }
-    int size(){return dictionary.size();}
+    private void index(List<String> group){
+        for(String word:group){
+            if(word.length()<2)continue;
+            String pair=word.substring(0,2).toLowerCase(Locale.US);
+            List<String> single=prefixes.computeIfAbsent(pair.substring(0,1),k->new ArrayList<>());
+            if(single.size()<LIMIT)single.add(word);
+            if(word.length()>2)prefixes.computeIfAbsent(pair,k->new ArrayList<>()).add(word);
+        }
+    }
+    int size(){return size;}
     String[] suggest(String typed){
         if(typed.isEmpty())return Words.NONE;
         String prefix=typed.toLowerCase(Locale.US);
@@ -31,14 +55,17 @@ final class English {
             for(String word:ENDINGS)if(word.startsWith(prefix)&&word.length()>prefix.length())options.add(word);
             return options.toArray(Words.NONE);
         }
-        ArrayList<String> list=new ArrayList<>();
-        for(Map.Entry<String,String> entry:dictionary.tailMap(prefix).entrySet()){
-            if(!entry.getKey().startsWith(prefix))break;
-            if(entry.getKey().length()>prefix.length())list.add(entry.getValue());
+        String key=prefix.substring(0,Math.min(2,prefix.length()));
+        List<String> bucket=prefixes.get(key);
+        if(bucket==null)return Words.NONE;
+        if(prefix.length()<=2&&bucket.size()<=LIMIT)return bucket.toArray(Words.NONE);
+        ArrayList<String> matches=new ArrayList<>(LIMIT);
+        for(String word:bucket){
+            if(word.length()>prefix.length()&&word.regionMatches(true,0,prefix,0,prefix.length())){
+                matches.add(word);
+                if(matches.size()==LIMIT)break;
+            }
         }
-        list.sort(Comparator.comparingInt((String s)->s.charAt(0)).thenComparingInt(String::length));
-        String[] matches=new String[Math.min(48,list.size())];
-        for(int i=0;i<matches.length;i++)matches[i]=list.get(i).substring(1);
-        return matches;
+        return matches.toArray(Words.NONE);
     }
 }

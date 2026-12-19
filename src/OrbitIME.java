@@ -14,7 +14,7 @@ public class OrbitIME extends InputMethodService {
     private android.content.SharedPreferences style,history;
     boolean dynamic,personal;
     int focusColor, textScale, heightScale, gapScale;
-    BitSet legal=new BitSet();
+    private Words.Match reading;
     void readStyle(){
         dark=style.getBoolean("dark",false);
         dynamic=style.getBoolean("dynamic",true);
@@ -39,14 +39,14 @@ public class OrbitIME extends InputMethodService {
     }
     private void readCode(String value){
         code=value;page=0;
-        Words.Match m=words.lookup(value);
-        legal=m.allowed;
-        choices=personal?Words.rank(m.words,w->history.getInt(countKey(w),0)):m.words;
+        reading=words.lookup(value);
+        choices=personal?Words.rank(reading.words,w->history.getInt(countKey(w),0)):reading.words;
     }
     boolean blocked(String s){
         if(!dynamic||!zh||symbols||s.length()!=1)return false;
         char c=s.charAt(0);
-        return (Words.phoneme(c)||Words.tone(c))&&!legal.get(c);
+        return (Words.phoneme(c)||Words.tone(c))&&reading!=null
+                &&!reading.allowed.get(c)&&!words.startsNext(reading,c);
     }
     Board board;
     boolean sessionActive;
@@ -96,14 +96,14 @@ public class OrbitIME extends InputMethodService {
         style=getSharedPreferences("style",0);history=getSharedPreferences("counts",0);
         readStyle();zh=style.getBoolean("zh",true);
         try(InputStream in=getAssets().open("words.txt");InputStream en=getAssets().open("scowl-words.txt")){
-            words=new Words(in);legal=words.lookup("").allowed;
+            words=new Words(in);reading=words.lookup("");
             dictionary=new English(en);
         }catch(IOException ex){android.util.Log.e("Orbit","Dictionary unavailable",ex);}
     }
     @Override public boolean onEvaluateFullscreenMode(){return false;}
     @Override public boolean onEvaluateInputViewShown(){return true;}
     @Override public View onCreateInputView(){return board=new Board(this);}
-    private void clearCandidates(){choices=Words.NONE;english=code="";page=0;if(words!=null)legal=words.lookup("").allowed;}
+    private void clearCandidates(){choices=Words.NONE;english=code="";page=0;if(words!=null)reading=words.lookup("");}
     private void clearSession(){
         stopMove();cancelPress();clearCandidates();draft=hint="";cursor=0;
         shift=caps=symbols=false;
@@ -143,11 +143,14 @@ public class OrbitIME extends InputMethodService {
         if(pages()<2)return;
         page=(page+delta+pages())%pages();board.toCandidates();
     }
-    private void emit(String s){
-        InputConnection ic=getCurrentInputConnection();if(ic==null||s.isEmpty())return;
+    private boolean emit(String s){
+        if(s.isEmpty())return false;
         if(play){
             draft=draft.substring(0,cursor)+s+draft.substring(cursor);cursor+=s.length();
-        }else ic.commitText(s,1);
+            return true;
+        }
+        InputConnection ic=getCurrentInputConnection();
+        return ic!=null&&ic.commitText(s,1);
     }
     void select(int i){
         if(i<0||i>=choices.length)return;
@@ -179,13 +182,11 @@ public class OrbitIME extends InputMethodService {
     }
     private void phonetic(String s){
         if(words==null){hint="詞庫無法載入";return;}
-        String next=code+s;
-        if(!legal.get(s.charAt(0))){
-            if(dynamic){hint="請先選字或刪除";return;}
-            if(Words.tone(s.charAt(0))){hint="聲調不符";return;}
-            settle();next=s;
-        }
-        readCode(next);
+        char c=s.charAt(0);
+        if(reading.allowed.get(c))readCode(code+s);
+        else if(words.startsNext(reading,c)){
+            if(emit(reading.firstExact(choices)))readCode(s);
+        }else hint=Words.tone(c)?"聲調不符":"請先選字或刪除";
     }
     private void latin(String s){
         emit(s);shift=false;
@@ -193,27 +194,40 @@ public class OrbitIME extends InputMethodService {
         if(s.equals(".")||s.equals("@"))english=s;
         else if(Character.isLetter(s.charAt(0)))english+=s;
         else{clearCandidates();return;}
-        if(english.length()>40)english=english.substring(0,40);
+        if(english.length()>40){clearCandidates();return;}
         choices=dictionary.suggest(english);page=0;
+    }
+    private void eraseText(){
+        InputConnection ic=getCurrentInputConnection();
+        boolean shorten=!secure&&!english.isEmpty();
+        if(play){
+            if(cursor==0){clearCandidates();return;}
+            shorten=shorten&&draft.substring(0,cursor).endsWith(english);
+            int i=draft.offsetByCodePoints(cursor,-1);
+            draft=draft.substring(0,i)+draft.substring(cursor);cursor=i;
+        }else if(ic!=null){
+            CharSequence sel=secure?null:ic.getSelectedText(0);
+            if(sel!=null&&sel.length()>0){
+                ic.commitText("",1);
+                shorten=false;
+            }else{
+                shorten=shorten&&english.equals(String.valueOf(ic.getTextBeforeCursor(english.length(),0)));
+                if(!ic.deleteSurroundingTextInCodePoints(1,0)){
+                    sendDownUpKeyEvents(67);
+                    shorten=false;
+                }
+            }
+        }else shorten=false;
+        if(shorten&&english.length()>1){
+            english=english.substring(0,english.length()-1);
+            choices=dictionary.suggest(english);page=0;
+        }else clearCandidates();
     }
     void erase(){
         hint="";
         if(!code.isEmpty()){
             readCode(code.substring(0,code.length()-1));
-        }else{
-            clearCandidates();
-            InputConnection ic=getCurrentInputConnection();
-            if(play){
-                if(cursor>0){
-                    int i=draft.offsetByCodePoints(cursor,-1);
-                    draft=draft.substring(0,i)+draft.substring(cursor);cursor=i;
-                }
-            }else if(ic!=null){
-                CharSequence sel=secure?null:ic.getSelectedText(0);
-                if(sel!=null&&sel.length()>0)ic.commitText("",1);
-                else if(!ic.deleteSurroundingTextInCodePoints(1,0))sendDownUpKeyEvents(67);
-            }
-        }
+        }else eraseText();
         if(board.expanded||board.row==0)board.leaveCandidates();refresh();
     }
     void moveCursor(int step){
@@ -224,9 +238,16 @@ public class OrbitIME extends InputMethodService {
         refresh();
     }
     private void submit(){
-        InputConnection ic=getCurrentInputConnection();if(ic==null)return;
+        InputConnection ic=getCurrentInputConnection();
+        if(!play&&ic==null)return;
         settle();
-        if(play&&!draft.isEmpty()){ic.commitText(draft,1);draft="";cursor=0;}
+        if(play){
+            if(ic==null||(!draft.isEmpty()&&!ic.commitText(draft,1))){
+                hint="送出失敗，請重試";
+                return;
+            }
+            draft="";cursor=0;
+        }
         EditorInfo info=getCurrentInputEditorInfo();
         if(info.actionLabel!=null&&info.actionId!=0)ic.performEditorAction(info.actionId);
         else if(!sendDefaultEditorAction(true))sendDownUpKeyEvents(66);

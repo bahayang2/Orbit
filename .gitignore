@@ -1,4 +1,6 @@
 /build/
+/.orbit-signing/
+*.dpapi
 *.jks
 *.keystore
 *.apk

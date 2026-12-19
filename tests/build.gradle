@@ -1,0 +1,27 @@
+// Standalone host tests; the APK continues to be built by build.ps1.
+buildscript {
+    repositories { google(); mavenCentral() }
+    dependencies { classpath 'com.android.tools.build:gradle:7.4.2' }
+}
+apply plugin: 'com.android.application'
+repositories { google(); mavenCentral() }
+buildDir = '../build/ime-tests'
+android {
+    namespace 'tw.local.orbitime'
+    compileSdk 30
+    defaultConfig { minSdk 26; targetSdk 30 }
+    sourceSets {
+        main {
+            manifest.srcFile '../AndroidManifest.xml'
+            java.srcDirs = ['../src']
+            res.srcDirs = ['../res']
+            assets.srcDirs = ['../asset']
+        }
+        test.java.srcDirs = ['ime']
+    }
+    testOptions.unitTests.includeAndroidResources = true
+}
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.6.1'
+}
