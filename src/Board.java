@@ -83,11 +83,13 @@ final class Board extends View {
     }
     void turnGrid(int d){
         int n=(ime.choices.length+GRID-1)/GRID;
+        if(n<=0){closeGrid();return;}
         gridIndex=Math.min(ime.choices.length-1,((gridIndex/GRID+n+d)%n)*GRID+gridIndex%GRID);
         invalidate();
     }
     private void gridMove(int k){
         int n=ime.choices.length;
+        if(n<=0)return;
         if(k==21||k==22)gridIndex=(gridIndex+n+(k==21?-1:1))%n;
         else if(k==20)gridIndex=gridIndex+6<n?gridIndex+6:gridIndex%6;
         else gridIndex=gridIndex>=6?gridIndex-6:gridIndex+6*((n-1-gridIndex)/6);
