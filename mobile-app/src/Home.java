@@ -244,6 +244,8 @@ public final class Home extends Activity {
     }
     @Override protected void onPause(){
         foreground=false;
+        generation++;
+        if(joining){joining=false;if(secret==null)welcome("連接你的電視");}
         closeLink();
         refresh();
         super.onPause();
