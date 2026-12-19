@@ -20,7 +20,7 @@ public class Home extends Activity {
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xff111a2c);root.setPadding(dp(58),dp(26),dp(58),dp(20));
         root.addView(line("星環注音 TV",28,Color.WHITE));
-        TextView tip=line("用方向鍵移動，按 OK 輸入。長按 OK 展開選字，長按空白鍵切換中英文。",17,0xffc6d8f9);
+        TextView tip=line("用方向鍵移動，按 OK 輸入。試試 ㄓㄐㄌ 找周杰倫，長按 OK 展開選字。",17,0xffc6d8f9);
         tip.setPadding(0,dp(8),0,dp(16));root.addView(tip);
         EditText field=new EditText(this);field.setHint("在這裡試打中文和英文");field.setTextSize(24);
         field.setSingleLine();field.setSaveEnabled(false);field.setImeOptions(EditorInfo.IME_ACTION_DONE);
@@ -53,7 +53,7 @@ public class Home extends Activity {
             bar.addView(button,new LinearLayout.LayoutParams(dp(155),dp(52)));
         }
         root.addView(bar);
-        root.addView(line("空白鍵選第一個候選字，左右鍵瀏覽更多候選。返回鍵先取消組字，再收起鍵盤。",16,0xff9cb4d6));
+        root.addView(line("空白鍵選第一個候選，選錯可按「重選」。短按返回取消，長按返回刪一字。",16,0xff9cb4d6));
         setContentView(root);field.requestFocus();
     }
 }

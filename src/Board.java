@@ -130,7 +130,7 @@ final class Board extends View {
             appendPad(y,letters(digits[i]));
         }
         addRow(left,mainEnd,top+step*4,step,new String[]{ime.symbols?"返回":"符號","語言",
-                ime.zh&&!ime.symbols?"，":",","←","空白","→",ime.zh&&!ime.symbols?"選字":"@",
+                ime.zh&&!ime.symbols?"，":",","←","空白","→",ime.zh&&!ime.symbols?(ime.canReselect()?"重選":"選字"):"@",
                 ime.zh&&!ime.symbols?"。":"."},1.18f,1.32f,.78f,.83f,3.58f,.83f,1,.75f);
         appendPad(top+step*4,new String[]{"送出"});
         col=Math.min(col,rows.get(row).size()-1);
@@ -254,10 +254,10 @@ final class Board extends View {
         if(ime.choices.length==0){
             String help=ime.hint.isEmpty()?(ime.secure?"密碼欄位  ·  已停用建議":ime.symbols?"符號與數字":ime.zh?"繁體中文  ·  大千注音":"English  ·  QWERTY"):ime.hint;
             text(c,help,mid,head,step*.365f,mid*.94f,mute,true);
-            text(c,"OK  選取",left+step*1.14f,head,step*.30f,step*2.2f,mute,false);
+            text(c,"長按返回  刪除",left+step*1.28f,head,step*.30f,step*2.56f,mute,false);
             text(c,"長按空白  切換語言",right-step*1.54f,head,step*.30f,step*3.12f,mute,false);
         }else{
-            String reading=!ime.code.isEmpty()?ime.code:!ime.english.isEmpty()?ime.english:"聯想詞";
+            String reading=!ime.hint.isEmpty()?ime.hint:!ime.code.isEmpty()?ime.code:!ime.english.isEmpty()?ime.english:"聯想詞";
             float w=getWidth()*.18f;
             text(c,reading,left+w/2,head-step*.133f,step*.40f,w*.95f,accent,true);
             text(c,(row==0?"OK 確認":"長按 OK 展開")+"   "+(ime.page+1)+"/"+ime.pages(),left+w/2,head+step*.237f,step*.236f,w*.92f,mute,false);

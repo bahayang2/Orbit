@@ -1,10 +1,15 @@
-# 星環注音 TV 1.3
+# 星環注音 TV 1.4
 
 Android 8.0 以上的離線輸入法，套件名稱為 tw.local.orbitime。已在 Android 11 當貝 MAX1 實測。安裝後開啟「星環注音 TV」，從「啟用鍵盤」允許輸入法，再用「切換輸入法」選擇星環注音 TV。在試打欄按 OK 開啟鍵盤。「鍵盤設定」中的高度、字體大小、焦點顏色、按鍵間距和深淺色會在下次開啟鍵盤時生效。
 
 鍵盤高度調整為 1.1 版的 75%。數字區的小數點和減號在所有模式都使用半形字元。
 
 ## 遙控器
+
+- 影音詞可直接打每字首音，也可和完整音節混打。例如 ㄓㄐㄌ、ㄓㄡㄐㄌ 都能找到「周杰倫」，ㄍㄇㄓㄖ 找「鬼滅之刃」。不需切換模式，沒有輸入聲調也能查。簡拼只提供候選，不會當成完整讀音自動送字。一般詞仍可用原本的全拼與前綴預測。
+- 選詞後先顯示整詞聯想，例如「周杰倫」接「演唱會」、「棒球」接「直播」，沒有配對則依末字聯想。聯想列可長按 OK 展開。
+- 選錯注音詞時，下排的「選字」會暫時變為「重選」。按下即可撤回剛送出的詞並展開原讀音的候選。自動斷詞後立即重選，選完會接回下一個注音。僅保留最近一次，移動游標、刪字、繼續輸入或離開欄位後失效。密碼欄及無法核對游標和文字的 App 不提供重選。
+- 長按遙控器返回鍵約半秒，原地刪除一個注音或一個字，按住不會連刪。連續刪除請用鍵盤上的 ⌫。
 
 - 注音、英文及符號模式的右方固定顯示數字鍵，從上至下為 123、456、789 和「. 0 -」。從左側第一鍵向左可以直接到右方數字區。
 
@@ -22,7 +27,7 @@ Android 8.0 以上的離線輸入法，套件名稱為 tw.local.orbitime。已�
 
 PowerShell 7，JDK 17，Android SDK Platform 30 及 Build Tools 34.0.0。設定 JAVA_HOME 與 ANDROID_HOME。執行 ./build.ps1 產生未簽署的 build/aligned.apk。若提供 ORBIT_KEY 金鑰庫路徑和 ORBIT_PASS 環境變數，會另外簽署 build/OrbitTV.apk。原始碼不附私人簽署金鑰。使用不同金鑰時需先切換至其他鍵盤，再移除舊版後安裝。
 
-    javac -encoding UTF-8 -d build/tests src/Words.java src/English.java tests/TestWords.java
+    javac -encoding UTF-8 -d build/tests src/Media.java src/Words.java src/English.java tests/TestWords.java
     java -cp build/tests tw.local.orbitime.TestWords
 
 另可在專案根目錄使用 Gradle 7.5、JDK 11 與 Android SDK 30 跑 Android 11 的 Robolectric 整合測試，不需要安裝 APK：
@@ -30,6 +35,8 @@ PowerShell 7，JDK 17，Android SDK Platform 30 及 Build Tools 34.0.0。設定 
     gradle -p tests --project-cache-dir build/gradle -Pandroid.useAndroidX=true testDebugUnitTest
 
 ## 詞庫
+
+影音詞庫在 `asset/music.txt`、`anime.txt`、`cinema.txt`、`tv.txt`，每行為「分類 詞語 各字讀音」，以空格分隔，讀音保留聲調與音節邊界。`continuations.txt` 以詞語或 `@分類` 指定後續詞，整詞優先；`endings.txt` 補充後綴讀音，供整串搜尋詞全拼或簡拼。MV 可從聯想列直接輸入。這些資料隨 APK 提供，不依賴網路，重建基礎詞庫時不必改動。
 
 asset/words.txt 已預先產生，建置不需下載。字詞資料來自 [小麥注音](https://github.com/openvanilla/McBopomofo/tree/master/Source/Data) 的 BPMFBase.txt、BPMFMappings.txt 及 phrase.occ。授權聲明見 asset/McBopomofo-LICENSE.txt。若需用上游最新資料重新產生，執行 python tools/dictionary.py。上游變更可能改變排序。
 

@@ -33,7 +33,10 @@ final class Words {
         }
     };
     final Map<String,String[]> follow=new HashMap<>();
-    Words(InputStream in)throws IOException{
+    private final Media media;
+    Words(InputStream in)throws IOException{this(in,null);}
+    Words(InputStream in,Media media)throws IOException{
+        this.media=media;
         BufferedReader r=new BufferedReader(new InputStreamReader(in,"UTF-8"));
         for(String line;(line=r.readLine())!=null;){
             char c=line.charAt(0);
@@ -47,7 +50,11 @@ final class Words {
         }
     }
     private static int pair(char first,char second){return (first<<16)|second;}
-    String[] find(String key){return follow.getOrDefault(key,NONE);}
+    String[] find(String word){
+        String[] context=media==null?null:media.follow(word);
+        if(context!=null)return context;
+        return word.isEmpty()?NONE:follow.getOrDefault(word.substring(word.length()-1),NONE);
+    }
     // The source ranks characters across all readings. Correct known biases only
     // for these exact inputs, before applying the user's learned ranking.
     private static String preferred(String code){
@@ -98,12 +105,25 @@ final class Words {
                 if(more.size()<48)more.add(line.substring(line.indexOf(' ')+1));
             }
         }
+        Media.Results tv=media==null?null:media.search(code,next);
+        if(tv!=null)exact.addAll(tv.exact);
         more.removeAll(exact);
         ArrayList<String> result=new ArrayList<>(exact);
         String first=preferred(code);
         if(first!=null&&result.remove(first))result.add(0,first);
-        result.addAll(more);
-        return new Match(result.toArray(NONE),next,exact.size());
+        LinkedHashSet<String> ranked=new LinkedHashSet<>(result);
+        if(tv!=null){
+            ranked.addAll(tv.shortcuts);
+            if(code.length()>=2){
+                for(String word:tv.predictions){
+                    ranked.add(word);
+                    if(ranked.size()>=3)break;
+                }
+            }
+        }
+        ranked.addAll(more);
+        if(tv!=null)ranked.addAll(tv.predictions);
+        return new Match(ranked.toArray(NONE),next,exact.size());
     }
     String[] candidates(String s){return lookup(s).words;}
     static String[] rank(String[] base,java.util.function.ToIntFunction<String> count){

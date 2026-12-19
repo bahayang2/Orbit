@@ -15,6 +15,65 @@ public class OrbitIME extends InputMethodService {
     boolean dynamic,personal;
     int focusColor, textScale, heightScale, gapScale;
     private Words.Match reading;
+    private String lastWord="",lastCode="",pendingCode="",correctionTail="";
+    private int lastEnd=-1;
+    private boolean learnedLast;
+    boolean canReselect(){return !lastWord.isEmpty();}
+    private void forgetSelection(){
+        lastWord=lastCode=pendingCode="";
+        lastEnd=-1;learnedLast=false;
+    }
+    private int endOfWord(String word){
+        if(play)return draft.startsWith(word,cursor-word.length())?cursor:-1;
+        InputConnection ic=getCurrentInputConnection();
+        if(ic==null)return -1;
+        ExtractedTextRequest request=new ExtractedTextRequest();
+        request.hintMaxChars=word.length()+1;
+        ExtractedText text=ic.getExtractedText(request,0);
+        if(text==null||text.text==null||text.selectionStart!=text.selectionEnd||
+                text.selectionEnd<word.length()||text.selectionEnd>text.text.length())return -1;
+        if(!word.contentEquals(text.text.subSequence(text.selectionEnd-word.length(),text.selectionEnd)))return -1;
+        return text.startOffset+text.selectionEnd;
+    }
+    private boolean commitChoice(String word,boolean learn,String next){
+        if(!emit(word)){hint="未能輸入，請重試";return false;}
+        if(!secure&&!code.isEmpty()){
+            if(learn)remember(word);
+            int end=endOfWord(word);
+            if(end>=0){
+                lastEnd=end;lastWord=word;lastCode=code;pendingCode=next;
+                learnedLast=learn&&personal;
+            }
+        }
+        return true;
+    }
+    private void reselect(){
+        if(!canReselect())return;
+        String word=lastWord,original=lastCode,tail=pendingCode;
+        boolean learned=learnedLast;
+        int end=lastEnd;
+        forgetSelection();
+        if(secure||endOfWord(word)!=end){hint="游標已移動，無法重選";return;}
+        if(play){
+            draft=draft.substring(0,cursor-word.length())+draft.substring(cursor);
+            cursor-=word.length();
+        }else{
+            InputConnection ic=getCurrentInputConnection();
+            if(ic==null||!ic.deleteSurroundingText(word.length(),0)){
+                hint="無法重選";return;
+            }
+        }
+        code=original;
+        if(learned){
+            String key=countKey(word);
+            int count=history.getInt(key,0);
+            if(count<=1)history.edit().remove(key).apply();
+            else history.edit().putInt(key,count-1).apply();
+        }
+        correctionTail=tail;
+        readCode(original);
+        board.openGrid();
+    }
     void readStyle(){
         dark=style.getBoolean("dark",false);
         dynamic=style.getBoolean("dynamic",true);
@@ -56,7 +115,7 @@ public class OrbitIME extends InputMethodService {
     int page=0, cursor=0;
     static final int COUNT=6;
     private final SparseBooleanArray held=new SparseBooleanArray();
-    private boolean longAction, confirming;
+    private boolean longAction, confirming,backDeleted;
     private int confirmKey;
     private int direction, ticks, deleted;
     private final Runnable autoMove=new Runnable(){
@@ -91,22 +150,38 @@ public class OrbitIME extends InputMethodService {
         if(board!=null){board.removeCallbacks(longPress);board.removeCallbacks(eraseLoop);}
         confirming=false;longAction=false;
     }
+    private final Runnable backDelete=()->{
+        if(!held.get(KeyEvent.KEYCODE_BACK)||backDeleted||!isInputViewShown())return;
+        backDeleted=true;
+        erase();
+    };
+    private void releaseBack(){
+        if(board!=null)board.removeCallbacks(backDelete);
+        held.delete(KeyEvent.KEYCODE_BACK);
+    }
+    private void shortBack(){
+        if(board.expanded)board.closeGrid();
+        else if(!code.isEmpty()){clearCandidates();board.leaveCandidates();refresh();}
+        else if(board.row==0){board.leaveCandidates();refresh();}
+        else if(symbols){symbols=false;board.reset();refresh();}
+        else requestHideSelf(0);
+    }
     @Override public void onCreate(){
         super.onCreate();
         style=getSharedPreferences("style",0);history=getSharedPreferences("counts",0);
         readStyle();zh=style.getBoolean("zh",true);
         try(InputStream in=getAssets().open("words.txt");InputStream en=getAssets().open("scowl-words.txt")){
-            words=new Words(in);reading=words.lookup("");
+            words=new Words(in,new Media(getAssets()::open));reading=words.lookup("");
             dictionary=new English(en);
         }catch(IOException ex){android.util.Log.e("Orbit","Dictionary unavailable",ex);}
     }
     @Override public boolean onEvaluateFullscreenMode(){return false;}
     @Override public boolean onEvaluateInputViewShown(){return true;}
     @Override public View onCreateInputView(){return board=new Board(this);}
-    private void clearCandidates(){choices=Words.NONE;english=code="";page=0;if(words!=null)reading=words.lookup("");}
+    private void clearCandidates(){choices=Words.NONE;english=code=correctionTail="";page=0;if(words!=null)reading=words.lookup("");}
     private void clearSession(){
-        stopMove();cancelPress();clearCandidates();draft=hint="";cursor=0;
-        shift=caps=symbols=false;
+        stopMove();cancelPress();releaseBack();held.clear();clearCandidates();draft=hint="";cursor=0;
+        forgetSelection();shift=caps=symbols=false;
     }
     @Override public void onStartInputView(EditorInfo info,boolean restarting){
         super.onStartInputView(info,restarting);
@@ -144,6 +219,7 @@ public class OrbitIME extends InputMethodService {
         page=(page+delta+pages())%pages();board.toCandidates();
     }
     private boolean emit(String s){
+        forgetSelection();
         if(s.isEmpty())return false;
         if(play){
             draft=draft.substring(0,cursor)+s+draft.substring(cursor);cursor+=s.length();
@@ -155,7 +231,7 @@ public class OrbitIME extends InputMethodService {
     void select(int i){
         if(i<0||i>=choices.length)return;
         String word=choices[i];
-        if(board.expanded||board.row==0)remember(word);
+        String tail=correctionTail;
         if(!english.isEmpty()){
             String out=caps?word.toUpperCase(Locale.US):word;
             if(!caps&&Character.isUpperCase(english.charAt(0)))out=Character.toUpperCase(out.charAt(0))+out.substring(1);
@@ -167,14 +243,18 @@ public class OrbitIME extends InputMethodService {
                 ic.beginBatchEdit();
                 try{ic.deleteSurroundingText(english.length(),0);emit(out);}finally{ic.endBatchEdit();}
             }else emit(out.substring(english.length()));
-        }else emit(word);
+        }else if(!commitChoice(word,board.expanded||board.row==0,tail))return;
         clearCandidates();
-        if(zh&&!symbols&&!secure&&words!=null&&!word.isEmpty()){
-            choices=words.find(word.substring(word.length()-1));
+        if(!tail.isEmpty())readCode(tail);
+        else if(zh&&!symbols&&!secure&&words!=null&&!word.isEmpty()){
+            choices=words.find(word);
         }
         board.leaveCandidates();refresh();
     }
-    private void settle(){if(!code.isEmpty()&&choices.length>0)select(page*COUNT);clearCandidates();}
+    private void settle(){
+        if(!code.isEmpty()&&choices.length>0)select(page*COUNT);
+        forgetSelection();clearCandidates();
+    }
     private void switchLanguage(){
         board.rememberFocus();settle();zh=!zh;symbols=shift=caps=false;
         if(!secure)getSharedPreferences("style",0).edit().putBoolean("zh",zh).apply();
@@ -183,9 +263,9 @@ public class OrbitIME extends InputMethodService {
     private void phonetic(String s){
         if(words==null){hint="詞庫無法載入";return;}
         char c=s.charAt(0);
-        if(reading.allowed.get(c))readCode(code+s);
+        if(reading.allowed.get(c)){forgetSelection();readCode(code+s);}
         else if(words.startsNext(reading,c)){
-            if(emit(reading.firstExact(choices)))readCode(s);
+            if(commitChoice(reading.firstExact(choices),false,s))readCode(s);
         }else hint=Words.tone(c)?"聲調不符":"請先選字或刪除";
     }
     private void latin(String s){
@@ -224,7 +304,7 @@ public class OrbitIME extends InputMethodService {
         }else clearCandidates();
     }
     void erase(){
-        hint="";
+        hint="";forgetSelection();
         if(!code.isEmpty()){
             readCode(code.substring(0,code.length()-1));
         }else eraseText();
@@ -269,6 +349,7 @@ public class OrbitIME extends InputMethodService {
             case "⌫":erase();return;
             case "空白":if(!code.isEmpty())select(page*COUNT);else{clearCandidates();emit(" ");}break;
             case "選字":if(choices.length>0)board.openGrid();else hint="先輸入注音，再選字";break;
+            case "重選":reselect();break;
             case "送出":submit();break;
             case "←":moveCursor(-1);return;
             case "→":moveCursor(1);return;
@@ -297,11 +378,15 @@ public class OrbitIME extends InputMethodService {
                 stopMove();board.move(k);
                 if(k==21||k==22){direction=k;ticks=0;board.postDelayed(autoMove,360);}
             }else if(!confirming&&(k==19||k==20))board.move(k);
-        }else if(k==4&&board.expanded){board.closeGrid();}
+        }else if(k==KeyEvent.KEYCODE_BACK){
+            if(n==0){
+                stopMove();cancelPress();releaseBack();
+                held.put(k,true);backDeleted=false;
+                board.postDelayed(backDelete,480);
+            }else if(event.isLongPress()||event.getEventTime()-event.getDownTime()>=480)backDelete.run();
+            return true;
+        }
         else if(k==67)erase();
-        else if(k==4&&!code.isEmpty()){clearCandidates();board.leaveCandidates();refresh();}
-        else if(k==4&&board.row==0){board.leaveCandidates();refresh();}
-        else if(k==4&&symbols){symbols=false;board.reset();refresh();}
         else if(k==204||k==82){if(n==0)switchLanguage();}
         else if((k==92||k==93||k==166||k==167)&&choices.length>0){int d=k==92||k==166?-1:1;if(board.expanded)board.turnGrid(d);else flip(d);}
         else if(k>=7&&k<=16){board.leaveCandidates();settle();emit(Integer.toString(k-7));refresh();}
@@ -309,11 +394,17 @@ public class OrbitIME extends InputMethodService {
         held.put(k,true);return true;
     }
     @Override public boolean onKeyLongPress(int k,KeyEvent event){
+        if(k==KeyEvent.KEYCODE_BACK&&held.get(k)){backDelete.run();return true;}
         if(confirming&&k==confirmKey){longPress.run();return true;}
         return super.onKeyLongPress(k,event);
     }
     @Override public boolean onKeyUp(int k,KeyEvent e){
         if(!held.get(k))return super.onKeyUp(k,e);
+        if(k==KeyEvent.KEYCODE_BACK){
+            releaseBack();
+            if(!e.isCanceled()&&!backDeleted&&isInputViewShown())shortBack();
+            return true;
+        }
         held.delete(k);if(k==direction)stopMove();
         if(confirm(k)&&confirming&&confirmKey==k){
             boolean act=!longAction&&!e.isCanceled()&&isInputViewShown();cancelPress();
