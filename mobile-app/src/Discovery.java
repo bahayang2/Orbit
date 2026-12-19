@@ -1,0 +1,69 @@
+package tw.local.orbitphone;
+
+import java.io.IOException;
+import java.net.*;
+import java.security.*;
+import java.util.Arrays;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import static java.nio.charset.StandardCharsets.US_ASCII;
+
+public final class Discovery {
+    private static byte[] tag(String key,String purpose,byte[] nonce)throws GeneralSecurityException{
+        Mac mac=Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(key.getBytes(US_ASCII),"HmacSHA256"));
+        mac.update(purpose.getBytes(US_ASCII));
+        return mac.doFinal(nonce);
+    }
+    private static byte[] query(String key,byte[] nonce)throws GeneralSecurityException{
+        byte[] packet=Arrays.copyOf(nonce,64);
+        System.arraycopy(tag(key,"OrbitFind1",nonce),0,packet,32,32);
+        return packet;
+    }
+    private volatile boolean closed;
+    private volatile DatagramSocket listener;
+    public void start(String key){
+        new Thread(()->{
+            try(DatagramSocket socket=new DatagramSocket(Wire.PORT)){
+                listener=socket;
+                while(!closed){
+                    DatagramPacket p=new DatagramPacket(new byte[65],65);
+                    socket.receive(p);
+                    if(p.getLength()!=64||!p.getAddress().isSiteLocalAddress())continue;
+                    byte[] nonce=Arrays.copyOf(p.getData(),32);
+                    if(!MessageDigest.isEqual(query(key,nonce),Arrays.copyOf(p.getData(),64)))continue;
+                    p.setData(tag(key,"OrbitHere1",nonce));
+                    socket.send(p);
+                }
+            }catch(IOException|GeneralSecurityException|SecurityException e){
+                if(!closed)android.util.Log.w("Orbit","LAN discovery unavailable");
+            }
+        },"OrbitDiscovery").start();
+    }
+    public void close(){
+        closed=true;
+        if(listener!=null)listener.close();
+    }
+    public static String find(String key)throws IOException,GeneralSecurityException{
+        return find(key,InetAddress.getByName("255.255.255.255"));
+    }
+    static String find(String key,InetAddress destination)throws IOException,GeneralSecurityException{
+        byte[] nonce=Wire.token().getBytes(US_ASCII);
+        byte[] packet=query(key,nonce);
+        byte[] expected=tag(key,"OrbitHere1",nonce);
+        try(DatagramSocket socket=new DatagramSocket()){
+            socket.setBroadcast(true);
+            socket.send(new DatagramPacket(packet,packet.length,destination,Wire.PORT));
+            long end=System.nanoTime()+800000000L;
+            while(System.nanoTime()<end){
+                DatagramPacket p=new DatagramPacket(new byte[33],33);
+                socket.setSoTimeout((int)Math.max(1,(end-System.nanoTime())/1000000));
+                socket.receive(p);
+                if(p.getLength()==32&&p.getAddress().isSiteLocalAddress()&&
+                   MessageDigest.isEqual(expected,Arrays.copyOf(p.getData(),32)))
+                    return p.getAddress().getHostAddress();
+            }
+        }
+        throw new SocketTimeoutException();
+    }
+}

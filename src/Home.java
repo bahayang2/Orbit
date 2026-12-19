@@ -10,6 +10,12 @@ import android.view.inputmethod.*;
 import android.widget.*;
 
 public class Home extends Activity {
+    private Button phone;
+    @Override protected void onResume(){
+        super.onResume();
+        Remote.restore(this);
+        phone.setText(Remote.key()==null?"手機輸入":"手機：開");
+    }
     int dp(int d){return Math.round(d*getResources().getDisplayMetrics().density);}
     TextView line(String text,int size,int color){
         TextView v=new TextView(this);v.setText(text);v.setTextSize(size);v.setTextColor(color);
@@ -37,10 +43,12 @@ public class Home extends Activity {
         });
         root.addView(field,new LinearLayout.LayoutParams(-1,dp(64)));
         LinearLayout bar=new LinearLayout(this);bar.setPadding(0,dp(14),0,dp(14));
-        for(String s:new String[]{"試打鍵盤","鍵盤設定","切換輸入法","啟用鍵盤"}){
+        for(String s:new String[]{"試打鍵盤","鍵盤設定","切換輸入法","啟用鍵盤","手機輸入"}){
             Button button=new Button(this);button.setText(s);button.setTextSize(16);
+            if(s.equals("手機輸入"))phone=button;
             button.setOnClickListener(v->{
                 if(s.equals("試打鍵盤")){field.requestFocus();imm.showSoftInput(field,0);}
+                else if(s.equals("手機輸入"))startActivity(new Intent(this,PairScreen.class));
                 else if(s.equals("切換輸入法"))imm.showInputMethodPicker();
                 else if(s.equals("啟用鍵盤")){
                     Intent i=new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS);
@@ -50,7 +58,7 @@ public class Home extends Activity {
                     startActivity(new Intent(this,Customize.class));
                 }
             });
-            bar.addView(button,new LinearLayout.LayoutParams(dp(155),dp(52)));
+            bar.addView(button,new LinearLayout.LayoutParams(0,dp(52),1));
         }
         root.addView(bar);
         root.addView(line("空白鍵選第一個候選，選錯可按「重選」。短按返回取消，長按返回刪一字。",16,0xff9cb4d6));

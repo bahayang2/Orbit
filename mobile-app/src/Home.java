@@ -1,0 +1,264 @@
+package tw.local.orbitphone;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.os.Bundle;
+import android.text.*;
+import android.view.*;
+import android.view.inputmethod.*;
+import android.widget.*;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import static tw.local.orbitphone.Style.*;
+
+public final class Home extends Activity {
+    private static final int SCAN=1, LIMIT=65536;
+    private String address,secret,token,lastTarget;
+    private int generation,bytes;
+    private boolean foreground,checking,sending,joining;
+    private TextView status,count,notice;
+    private LinearLayout input;
+    private EditText draft;
+    private Button scan,send,forget;
+    private final Runnable check=this::checkTarget;
+
+    @Override public void onCreate(Bundle state){
+        super.onCreate(state);
+        Style ui=new Style(this);
+        ScrollView page=new ScrollView(this);
+        page.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        page.setFillViewport(true);
+        LinearLayout box=new LinearLayout(this){
+            @Override protected void onMeasure(int w,int h){
+                int limit=Math.min(MeasureSpec.getSize(w),ui.dp(MAX_WIDTH));
+                super.onMeasure(MeasureSpec.makeMeasureSpec(limit,MeasureSpec.EXACTLY),h);
+            }
+        };
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        box.setPadding(ui.dp(XL),ui.dp(XL),ui.dp(XL),ui.dp(XL));
+        page.addView(box,new ScrollView.LayoutParams(-1,-2,Gravity.CENTER_HORIZONTAL));
+        TextView title=ui.line("星環手機輸入",TITLE,WHITE);
+        title.setGravity(Gravity.CENTER_VERTICAL);
+        title.setCompoundDrawablesRelativeWithIntrinsicBounds(getApplicationInfo().icon,0,0,0);
+        title.setCompoundDrawablePadding(ui.dp(MD));
+        ui.add(box,title,0);
+        status=ui.line("",BODY,ACCENT);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        ui.add(box,status,LG);
+        notice=ui.line("",BODY,MUTED);
+        ui.add(box,notice,SM);
+        input=new LinearLayout(this);
+        input.setOrientation(LinearLayout.VERTICAL);
+        ui.add(box,input,MD);
+        draft=ui.field("輸入或貼上文字",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE,
+                EditorInfo.IME_ACTION_NONE,true);
+        draft.setMaxLines(8);
+        draft.setVerticalScrollBarEnabled(true);
+        draft.setOnTouchListener((v,event)->{
+            if(v.canScrollVertically(-1)||v.canScrollVertically(1))
+                v.getParent().requestDisallowInterceptTouchEvent(true);
+            return false;
+        });
+        ui.add(input,draft,0);
+        count=ui.line("",NOTE,MUTED);
+        count.setGravity(Gravity.END);
+        ui.add(input,count,XS);
+        send=ui.button("送到電視",true,v->sendText());
+        ui.add(input,send,SM);
+        ui.add(input,ui.line("已記住這台電視。草稿不會儲存，請勿傳送密碼。",NOTE,MUTED),MD);
+        scan=ui.button("",true,v->{
+            if(!joining&&!sending)startActivityForResult(new Intent(this,Scan.class),SCAN);
+        });
+        ui.add(box,scan,XL);
+        forget=ui.button("解除配對",false,v->{
+            if(!PairStore.clear(this)){
+                notice.setText("解除配對失敗，請檢查儲存空間後重試。");
+                return;
+            }
+            disconnect();
+            draft.setText("");
+            welcome("已解除此手機的配對");
+        });
+        ui.add(box,forget,SM);
+        draft.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){}
+            public void afterTextChanged(Editable s){
+                bytes=s.toString().getBytes(StandardCharsets.UTF_8).length;
+                refresh();
+            }
+        });
+        welcome("連接你的電視");
+        try{
+            secret=PairStore.load(this);
+            if(secret!=null){
+                address=PairStore.host(this);
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                status.setText("正在連接已配對的電視…");
+                notice.setText("請在電視開啟星環鍵盤。");
+                refresh();
+            }
+        }catch(IllegalStateException e){welcome(e.getMessage());}
+        setContentView(page);
+    }
+    private void welcome(String message){
+        status.setText(message);
+        notice.setText("手機和電視請連到同一個網路。\n\n在電視開啟「星環注音 TV」，選擇「手機輸入」，再用手機掃描畫面上的 QR Code。");
+        refresh();
+    }
+    private void refresh(){
+        boolean linked=secret!=null;
+        input.setVisibility(linked?View.VISIBLE:View.GONE);
+        forget.setVisibility(linked?View.VISIBLE:View.GONE);
+        forget.setEnabled(!sending);
+        scan.setText(linked?"重新掃描":"掃描 QR Code");
+        scan.setEnabled(!joining&&!sending);
+        send.setEnabled(linked&&!sending&&token!=null&&bytes>0&&bytes<=LIMIT);
+        count.setText((bytes>LIMIT?"超出上限  ":"")+bytes+" / "+LIMIT+" 位元組");
+        count.setTextColor(bytes>LIMIT?ERROR:MUTED);
+    }
+    private void disconnect(){
+        generation++;
+        status.removeCallbacks(check);
+        secret=address=token=lastTarget=null;
+        checking=joining=false;
+    }
+    @Override protected void onResume(){
+        super.onResume();
+        foreground=true;
+        checkTarget();
+    }
+    @Override protected void onPause(){
+        foreground=false;
+        status.removeCallbacks(check);
+        if(checking){generation++;checking=false;}
+        token=null;
+        refresh();
+        super.onPause();
+    }
+    @Override protected void onActivityResult(int code,int result,Intent data){
+        super.onActivityResult(code,result,data);
+        if(code!=SCAN)return;
+        if(result!=RESULT_OK){
+            String error=data==null?null:data.getStringExtra("error");
+            if(error!=null)notice.setText(error);
+            return;
+        }
+        Invite invite=Invite.parse(data==null?null:data.getStringExtra("qr"));
+        if(invite==null){
+            notice.setText("不是有效的星環配對碼。請掃描電視「手機輸入」畫面上的 QR Code。");
+            return;
+        }
+        generation++;
+        checking=false;
+        status.removeCallbacks(check);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        joining=true;
+        status.setText("正在驗證電視…");
+        notice.setText("請保持電視配對畫面開啟。");
+        refresh();
+        network(invite::exchange,value->{
+            joining=false;
+            if(value.isEmpty()||"STORE_FAILED".equals(value)){
+                String problem=value.isEmpty()?"連線失敗或配對碼已失效。請確認網路並在電視重新產生配對碼。"
+                    :"電視無法儲存配對。請檢查電視儲存空間，重啟電視後再試。";
+                if(secret==null)welcome(problem);
+                else{
+                    notice.setText(problem);
+                    refresh();
+                    checkTarget();
+                }
+                return;
+            }
+            if(!PairStore.save(this,value,invite.address)){
+                disconnect();
+                welcome("無法安全儲存配對，請檢查裝置儲存空間後重新配對。");
+                return;
+            }
+            lastTarget=null;
+            address=invite.address;
+            secret=value;
+            status.setText("已配對，等候電視鍵盤");
+            notice.setText("請在電視按「完成」，再開啟要輸入的欄位。");
+            refresh();
+            checkTarget();
+        });
+    }
+    private interface Request {String run()throws IOException,GeneralSecurityException;}
+    private void network(Request operation,java.util.function.Consumer<String> action){
+        int id=generation;
+        new Thread(()->{
+            String response;
+            try{response=operation.run();}
+            catch(IOException|GeneralSecurityException|SecurityException e){response="";}
+            String value=response;
+            runOnUiThread(()->{
+                if(id==generation&&!isDestroyed()&&!isFinishing())action.accept(value);
+            });
+        },"OrbitPhone").start();
+    }
+    static String locate(String host,String key)throws IOException,GeneralSecurityException{
+        if(!host.isEmpty()){
+            try{return host+" "+Wire.request(host,key,"CHECK",900);}
+            catch(IOException|GeneralSecurityException unavailable){
+                // An address can be reassigned to another device after DHCP renewal.
+            }
+        }
+        String discovered=Discovery.find(key);
+        return discovered+" "+Wire.request(discovered,key,"CHECK",900);
+    }
+    private void checkTarget(){
+        status.removeCallbacks(check);
+        if(!foreground||joining||checking||sending||secret==null)return;
+        checking=true;
+        String host=address,key=secret;
+        network(()->locate(host,key),response->{
+            checking=false;
+            int split=response.indexOf(' ');
+            String reply=response.substring(split+1);
+            token=null;
+            if(reply.matches("READY [0-9a-f]{32}")){
+                address=response.substring(0,split);
+                if(!address.equals(host))PairStore.rememberHost(this,address);
+                token=reply.substring(6);
+                if(lastTarget!=null&&!lastTarget.equals(token)&&bytes>0)
+                    notice.setText("電視已切換輸入欄。請確認新位置後再送出。");
+                else if(lastTarget==null)notice.setText("確認電視上的輸入位置後再送出。");
+                lastTarget=token;
+            }
+            String label=token!=null?"電視鍵盤已就緒":"BUSY".equals(reply)?"請先完成電視選字":"自動連線中，請在電視開啟星環鍵盤";
+            if(!label.contentEquals(status.getText()))status.setText(label);
+            if(foreground)status.postDelayed(check,2000);
+            refresh();
+        });
+    }
+    private void sendText(){
+        if(!send.isEnabled())return;
+        status.removeCallbacks(check);
+        if(checking){generation++;checking=false;}
+        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(draft.getWindowToken(),0);
+        String host=address,key=secret,target=token,text=draft.getText().toString();
+        sending=true;
+        notice.setText("正在送出文字…");
+        refresh();
+        network(()->Wire.request(host,key,"TEXT "+target+"\n"+text),reply->{
+            sending=false;
+            if("OK".equals(reply)||"DRAFT".equals(reply)){
+                if(text.contentEquals(draft.getText()))draft.setText("");
+                notice.setText("OK".equals(reply)?"電視已接收文字。":"已放入電視草稿，請在電視按「搜尋」。");
+                if(foreground)status.postDelayed(check,2000);
+            }else{
+                token=null;
+                if("STALE".equals(reply))notice.setText("電視已切換輸入欄，未送出。請確認新位置後再送。");
+                else if("BUSY".equals(reply))notice.setText("電視忙碌中，請完成選字後再送。");
+                else if("FAILED".equals(reply)||"OFF".equals(reply))notice.setText("電視未接收文字，請確認輸入欄。");
+                else notice.setText("無法確認是否送達。請核對電視畫面，以免重複輸入。");
+                status.setText("正在重新連線…");
+                checkTarget();
+            }
+            refresh();
+        });
+    }
+}

@@ -183,6 +183,18 @@ public class OrbitIME extends InputMethodService {
         stopMove();cancelPress();releaseBack();held.clear();clearCandidates();draft=hint="";cursor=0;
         forgetSelection();shift=caps=symbols=false;
     }
+    private InputConnection phoneTarget;
+    private EditorInfo phoneEditor;
+    private void stopPhone(){
+        Remote.stopInput();
+        phoneTarget=null;
+        phoneEditor=null;
+    }
+    @Override public void onStartInput(EditorInfo info,boolean restarting){
+        stopPhone();
+        super.onStartInput(info,restarting);
+    }
+    @Override public void onDestroy(){stopPhone();super.onDestroy();}
     @Override public void onStartInputView(EditorInfo info,boolean restarting){
         super.onStartInputView(info,restarting);
         readStyle();if(board!=null)board.requestLayout();
@@ -197,12 +209,39 @@ public class OrbitIME extends InputMethodService {
             zh=!symbols&&!secure&&variation!=32&&variation!=16&&getSharedPreferences("style",0).getBoolean("zh",true);
             if(board!=null)board.reset();
         }
+        stopPhone();
+        if(info.inputType!=InputType.TYPE_NULL&&getCurrentInputConnection()!=null){
+            phoneTarget=getCurrentInputConnection();
+            phoneEditor=info;
+            Remote.restore(this);
+            Remote.start(this);
+        }
         refresh();
     }
+    String receivePhone(String token,String request){
+        if(!sessionActive||board==null||!isInputViewShown()||phoneTarget==null||
+                phoneTarget!=getCurrentInputConnection()||phoneEditor!=getCurrentInputEditorInfo())
+            return "OFF";
+        if(confirming||board.expanded)return "BUSY";
+        if(request.equals("CHECK"))return "READY "+token;
+        String prefix="TEXT "+token+"\n";
+        if(!request.startsWith(prefix))return "STALE";
+        String text=request.substring(prefix.length());
+        if(text.isEmpty()||text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>65536||
+                (play&&draft.length()+text.length()>65536)||!emit(text))return "FAILED";
+        if(code.isEmpty()){
+            board.leaveCandidates();
+            clearCandidates();
+        }
+        hint="";
+        refresh();
+        return play?"DRAFT":"OK";
+    }
     @Override public void onFinishInputView(boolean finishing){
+        stopPhone();
         sessionActive=false;clearSession();if(board!=null)board.reset();super.onFinishInputView(finishing);
     }
-    @Override public void onFinishInput(){sessionActive=false;clearSession();super.onFinishInput();}
+    @Override public void onFinishInput(){stopPhone();sessionActive=false;clearSession();super.onFinishInput();}
     void refresh(){if(board!=null)board.update();}
     String action(){
         EditorInfo e=getCurrentInputEditorInfo();if(e==null)return "完成";

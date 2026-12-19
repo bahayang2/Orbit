@@ -1,0 +1,12 @@
+<resources>
+    <color name="night">#111A2C</color>
+    <color name="blue">#2355D3</color>
+    <color name="ice">#89BAFF</color>
+    <color name="white">#FFFFFF</color>
+    <style name="Orbit" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/night</item>
+        <item name="android:statusBarColor">@color/night</item>
+        <item name="android:navigationBarColor">@color/night</item>
+        <item name="android:colorAccent">@color/ice</item>
+    </style>
+</resources>

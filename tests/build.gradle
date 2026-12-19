@@ -13,7 +13,7 @@ android {
     sourceSets {
         main {
             manifest.srcFile '../AndroidManifest.xml'
-            java.srcDirs = ['../src']
+            java.srcDirs = ['../src','../mobile-app/src']
             res.srcDirs = ['../res']
             assets.srcDirs = ['../asset']
         }
@@ -22,6 +22,7 @@ android {
     testOptions.unitTests.includeAndroidResources = true
 }
 dependencies {
+    implementation files('../mobile-app/libs/core-3.5.4.jar')
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.6.1'
 }
