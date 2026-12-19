@@ -83,7 +83,7 @@ final class Link {
             socket.setSoTimeout(Wire.IDLE_TIMEOUT_MS);
             if(!post(()->{
                 if(stopped||n!=attempt||wire!=null){candidate.close();return;}
-                retry.cancel(false);
+                if(retry!=null)retry.cancel(false);
                 wire=candidate;
                 host=address;
                 failures=0;
@@ -153,7 +153,7 @@ final class Link {
     }
     private void state(String status){
         if(status.equals("OFF")||status.equals("REVOKED")){disconnect(status);return;}
-        ready=status.startsWith("READY ")?status.substring(6,38):null;
+        ready=status.startsWith("READY ")&&status.length()>=38?status.substring(6,38):null;
         listener.state(host,status);
     }
     private void receive(String event){
