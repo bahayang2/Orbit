@@ -407,6 +407,9 @@ public final class Home extends Activity {
         transmit();
     }
     private void transmit(){
+        if(link==null||token==null){
+            sending=false;notice.setText("尚未連線電視，請稍候再送。");refresh();return;
+        }
         Wire.Edit edit=pending.peekFirst();
         boolean typing=edit==null;
         if(typing)getSystemService(InputMethodManager.class).hideSoftInputFromWindow(draft.getWindowToken(),0);
