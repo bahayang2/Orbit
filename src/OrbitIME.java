@@ -1,0 +1,304 @@
+package tw.local.orbitime;
+
+import android.inputmethodservice.InputMethodService;
+import android.text.InputType;
+import android.util.SparseBooleanArray;
+import android.view.*;
+import android.view.inputmethod.*;
+import java.io.*;
+import java.util.*;
+
+public class OrbitIME extends InputMethodService {
+    private Words words;
+    private English dictionary;
+    private android.content.SharedPreferences style,history;
+    boolean dynamic,personal;
+    int focusColor, textScale, heightScale, gapScale;
+    BitSet legal=new BitSet();
+    void readStyle(){
+        dark=style.getBoolean("dark",false);
+        dynamic=style.getBoolean("dynamic",true);
+        focusColor=Customize.COLORS[style.getInt("focus",0)];
+        heightScale=style.getInt("height",1);
+        textScale=style.getInt("font",1);
+        gapScale=style.getInt("gap",1);
+    }
+    private String countKey(String word){
+        return Integer.toHexString((code+"|"+word).hashCode());
+    }
+    private void remember(String word){
+        if(!personal||code.isEmpty())return;
+        String id=countKey(word);
+        int count=history.getInt(id,0);
+        if(count==0&&history.getAll().size()>=512){
+            Map<String,?> all=history.getAll();
+            String rare=Collections.min(all.keySet(),Comparator.comparingInt(k->history.getInt(k,0)));
+            history.edit().remove(rare).apply();
+        }
+        history.edit().putInt(id,Math.min(9999,count+1)).apply();
+    }
+    private void readCode(String value){
+        code=value;page=0;
+        Words.Match m=words.lookup(value);
+        legal=m.allowed;
+        choices=personal?Words.rank(m.words,w->history.getInt(countKey(w),0)):m.words;
+    }
+    boolean blocked(String s){
+        if(!dynamic||!zh||symbols||s.length()!=1)return false;
+        char c=s.charAt(0);
+        return (Words.phoneme(c)||Words.tone(c))&&!legal.get(c);
+    }
+    Board board;
+    boolean sessionActive;
+    boolean zh, shift, caps, symbols, secure, play, dark;
+    String code="", draft="", english="", hint="";
+    String[] choices=Words.NONE;
+    int page=0, cursor=0;
+    static final int COUNT=6;
+    private final SparseBooleanArray held=new SparseBooleanArray();
+    private boolean longAction, confirming;
+    private int confirmKey;
+    private int direction, ticks, deleted;
+    private final Runnable autoMove=new Runnable(){
+        public void run(){
+            if(direction==0||!isInputViewShown()||confirming)return;
+            board.move(direction);
+            board.postDelayed(this,++ticks<5?145:85);
+        }
+    };
+    private void stopMove(){
+        direction=0;
+        if(board!=null)board.removeCallbacks(autoMove);
+    }
+    private final Runnable eraseLoop=new Runnable(){
+        public void run(){
+            if(confirming&&longAction&&isInputViewShown()&&board.key().equals("⌫")){
+                erase();
+                board.postDelayed(this,++deleted<5?140:70);
+            }
+        }
+    };
+    private final Runnable longPress=()->{
+        if(!confirming||longAction||!isInputViewShown())return;
+        longAction=true;
+        if(board.expanded){board.closeGrid();return;}
+        if(board.key().equals("⌫")){deleted=0;eraseLoop.run();}
+        else if(board.key().equals("空白")||board.key().equals("語言"))switchLanguage();
+        else if(choices.length>0)board.openGrid();
+        else switchLanguage();
+    };
+    private void cancelPress(){
+        if(board!=null){board.removeCallbacks(longPress);board.removeCallbacks(eraseLoop);}
+        confirming=false;longAction=false;
+    }
+    @Override public void onCreate(){
+        super.onCreate();
+        style=getSharedPreferences("style",0);history=getSharedPreferences("counts",0);
+        readStyle();zh=style.getBoolean("zh",true);
+        try(InputStream in=getAssets().open("words.txt");InputStream en=getAssets().open("scowl-words.txt")){
+            words=new Words(in);legal=words.lookup("").allowed;
+            dictionary=new English(en);
+        }catch(IOException ex){android.util.Log.e("Orbit","Dictionary unavailable",ex);}
+    }
+    @Override public boolean onEvaluateFullscreenMode(){return false;}
+    @Override public boolean onEvaluateInputViewShown(){return true;}
+    @Override public View onCreateInputView(){return board=new Board(this);}
+    private void clearCandidates(){choices=Words.NONE;english=code="";page=0;if(words!=null)legal=words.lookup("").allowed;}
+    private void clearSession(){
+        stopMove();cancelPress();clearCandidates();draft=hint="";cursor=0;
+        shift=caps=symbols=false;
+    }
+    @Override public void onStartInputView(EditorInfo info,boolean restarting){
+        super.onStartInputView(info,restarting);
+        readStyle();if(board!=null)board.requestLayout();
+        if(!restarting||!isInputViewShown()||!sessionActive){
+            sessionActive=true;
+            clearSession();
+            int type=info.inputType,cls=type&15, variation=type&InputType.TYPE_MASK_VARIATION;
+            secure=(cls==2 && variation==16)||(cls==1 && (variation==128||variation==144||variation==224));
+            personal=!secure&&(info.imeOptions&EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)==0&&style.getBoolean("learn",true);
+            play=!secure && "com.android.vending".equals(info.packageName)&&(info.imeOptions&255)==3;
+            symbols=cls==2||cls==3||cls==4;
+            zh=!symbols&&!secure&&variation!=32&&variation!=16&&getSharedPreferences("style",0).getBoolean("zh",true);
+            if(board!=null)board.reset();
+        }
+        refresh();
+    }
+    @Override public void onFinishInputView(boolean finishing){
+        sessionActive=false;clearSession();if(board!=null)board.reset();super.onFinishInputView(finishing);
+    }
+    @Override public void onFinishInput(){sessionActive=false;clearSession();super.onFinishInput();}
+    void refresh(){if(board!=null)board.update();}
+    String action(){
+        EditorInfo e=getCurrentInputEditorInfo();if(e==null)return "完成";
+        switch(e.imeOptions&255){
+            case 2:return "前往";case 3:return "搜尋";case 4:return "傳送";
+            case 5:return "下一欄";case 6:return "完成";case 7:return "上一欄";
+            default:return (e.inputType&InputType.TYPE_TEXT_FLAG_MULTI_LINE)!=0?"換行":"確定";
+        }
+    }
+    String mode(){return symbols?"符號":zh?"注音":caps?"ABC":"abc";}
+    int pages(){return (choices.length+COUNT-1)/COUNT;}
+    void flip(int delta){
+        if(pages()<2)return;
+        page=(page+delta+pages())%pages();board.toCandidates();
+    }
+    private void emit(String s){
+        InputConnection ic=getCurrentInputConnection();if(ic==null||s.isEmpty())return;
+        if(play){
+            draft=draft.substring(0,cursor)+s+draft.substring(cursor);cursor+=s.length();
+        }else ic.commitText(s,1);
+    }
+    void select(int i){
+        if(i<0||i>=choices.length)return;
+        String word=choices[i];
+        if(board.expanded||board.row==0)remember(word);
+        if(!english.isEmpty()){
+            String out=caps?word.toUpperCase(Locale.US):word;
+            if(!caps&&Character.isUpperCase(english.charAt(0)))out=Character.toUpperCase(out.charAt(0))+out.substring(1);
+            InputConnection ic=getCurrentInputConnection();
+            if(play&&draft.substring(0,cursor).endsWith(english)){
+                draft=draft.substring(0,cursor-english.length())+draft.substring(cursor);
+                cursor-=english.length();emit(out);
+            }else if(!play&&ic!=null&&english.equals(String.valueOf(ic.getTextBeforeCursor(english.length(),0)))){
+                ic.beginBatchEdit();
+                try{ic.deleteSurroundingText(english.length(),0);emit(out);}finally{ic.endBatchEdit();}
+            }else emit(out.substring(english.length()));
+        }else emit(word);
+        clearCandidates();
+        if(zh&&!symbols&&!secure&&words!=null&&!word.isEmpty()){
+            choices=words.find(word.substring(word.length()-1));
+        }
+        board.leaveCandidates();refresh();
+    }
+    private void settle(){if(!code.isEmpty()&&choices.length>0)select(page*COUNT);clearCandidates();}
+    private void switchLanguage(){
+        board.rememberFocus();settle();zh=!zh;symbols=shift=caps=false;
+        if(!secure)getSharedPreferences("style",0).edit().putBoolean("zh",zh).apply();
+        board.restoreFocus();refresh();
+    }
+    private void phonetic(String s){
+        if(words==null){hint="詞庫無法載入";return;}
+        String next=code+s;
+        if(!legal.get(s.charAt(0))){
+            if(dynamic){hint="請先選字或刪除";return;}
+            if(Words.tone(s.charAt(0))){hint="聲調不符";return;}
+            settle();next=s;
+        }
+        readCode(next);
+    }
+    private void latin(String s){
+        emit(s);shift=false;
+        if(secure||dictionary==null||s.length()!=1){clearCandidates();return;}
+        if(s.equals(".")||s.equals("@"))english=s;
+        else if(Character.isLetter(s.charAt(0)))english+=s;
+        else{clearCandidates();return;}
+        if(english.length()>40)english=english.substring(0,40);
+        choices=dictionary.suggest(english);page=0;
+    }
+    void erase(){
+        hint="";
+        if(!code.isEmpty()){
+            readCode(code.substring(0,code.length()-1));
+        }else{
+            clearCandidates();
+            InputConnection ic=getCurrentInputConnection();
+            if(play){
+                if(cursor>0){
+                    int i=draft.offsetByCodePoints(cursor,-1);
+                    draft=draft.substring(0,i)+draft.substring(cursor);cursor=i;
+                }
+            }else if(ic!=null){
+                CharSequence sel=secure?null:ic.getSelectedText(0);
+                if(sel!=null&&sel.length()>0)ic.commitText("",1);
+                else if(!ic.deleteSurroundingTextInCodePoints(1,0))sendDownUpKeyEvents(67);
+            }
+        }
+        if(board.expanded||board.row==0)board.leaveCandidates();refresh();
+    }
+    void moveCursor(int step){
+        settle();
+        if(play){
+            if((step<0&&cursor>0)||(step>0&&cursor<draft.length()))cursor=draft.offsetByCodePoints(cursor,step);
+        }else sendDownUpKeyEvents(step<0?21:22);
+        refresh();
+    }
+    private void submit(){
+        InputConnection ic=getCurrentInputConnection();if(ic==null)return;
+        settle();
+        if(play&&!draft.isEmpty()){ic.commitText(draft,1);draft="";cursor=0;}
+        EditorInfo info=getCurrentInputEditorInfo();
+        if(info.actionLabel!=null&&info.actionId!=0)ic.performEditorAction(info.actionId);
+        else if(!sendDefaultEditorAction(true))sendDownUpKeyEvents(66);
+    }
+    void tap(String k){
+        hint="";
+        if(board.row==0){
+            if(k.equals("‹"))flip(-1);else if(k.equals("›"))flip(1);
+            else select(page*COUNT+board.col-1);
+            return;
+        }
+        if(k.length()==1&&Character.isDigit(k.charAt(0))){
+            settle();emit(k);refresh();return;
+        }
+        switch(k){
+            case "語言":switchLanguage();return;
+            case "符號":case "返回":settle();symbols=!symbols;board.reset();break;
+            case "⇧":if(caps){caps=shift=false;}else if(shift){caps=true;shift=false;}else shift=true;break;
+            case "⌫":erase();return;
+            case "空白":if(!code.isEmpty())select(page*COUNT);else{clearCandidates();emit(" ");}break;
+            case "選字":if(choices.length>0)board.openGrid();else hint="先輸入注音，再選字";break;
+            case "送出":submit();break;
+            case "←":moveCursor(-1);return;
+            case "→":moveCursor(1);return;
+            default:
+                if(zh&&!symbols&&"ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙㄧㄨㄩㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣㄤㄥㄦˊˇˋ˙".contains(k))phonetic(k);
+                else if(!zh&&!symbols)latin(k);
+                else{settle();emit(k);}
+        }
+        refresh();
+    }
+    static boolean confirm(int k){return k==23||k==66||k==160||k==96||k==188;}
+    @Override public boolean onKeyDown(int k,KeyEvent event){
+        if(board==null||!isInputViewShown())return super.onKeyDown(k,event);
+        int n=event.getRepeatCount();hint="";
+        if(confirm(k)){
+            if(!confirming&&n==0){
+                stopMove();
+                confirming=true;confirmKey=k;longAction=false;
+                board.postDelayed(longPress,430);board.invalidate();
+            }else if(confirming&&confirmKey==k&&n>0&&!longAction&&
+                    (event.isLongPress()||event.getEventTime()-event.getDownTime()>=420)){
+                longPress.run();
+            }
+        }else if(k>=19&&k<=22){
+            if(!confirming&&n==0){
+                stopMove();board.move(k);
+                if(k==21||k==22){direction=k;ticks=0;board.postDelayed(autoMove,360);}
+            }else if(!confirming&&(k==19||k==20))board.move(k);
+        }else if(k==4&&board.expanded){board.closeGrid();}
+        else if(k==67)erase();
+        else if(k==4&&!code.isEmpty()){clearCandidates();board.leaveCandidates();refresh();}
+        else if(k==4&&board.row==0){board.leaveCandidates();refresh();}
+        else if(k==4&&symbols){symbols=false;board.reset();refresh();}
+        else if(k==204||k==82){if(n==0)switchLanguage();}
+        else if((k==92||k==93||k==166||k==167)&&choices.length>0){int d=k==92||k==166?-1:1;if(board.expanded)board.turnGrid(d);else flip(d);}
+        else if(k>=7&&k<=16){board.leaveCandidates();settle();emit(Integer.toString(k-7));refresh();}
+        else return super.onKeyDown(k,event);
+        held.put(k,true);return true;
+    }
+    @Override public boolean onKeyLongPress(int k,KeyEvent event){
+        if(confirming&&k==confirmKey){longPress.run();return true;}
+        return super.onKeyLongPress(k,event);
+    }
+    @Override public boolean onKeyUp(int k,KeyEvent e){
+        if(!held.get(k))return super.onKeyUp(k,e);
+        held.delete(k);if(k==direction)stopMove();
+        if(confirm(k)&&confirming&&confirmKey==k){
+            boolean act=!longAction&&!e.isCanceled()&&isInputViewShown();cancelPress();
+            if(act)board.activate();board.invalidate();
+        }
+        return true;
+    }
+    boolean pressed(){return confirming&&!longAction;}
+}
