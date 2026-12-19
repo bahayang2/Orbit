@@ -112,7 +112,7 @@ final class Board extends View {
         if(phone){
             float widthDp=width/dm.density, heightDp=screenHeight/dm.density;
             float desiredDp=phonePortrait
-                    ?Math.min(heightDp*.56f,widthDp*1.25f)
+                    ?Math.min(heightDp*.60f,widthDp*1.30f)
                     :Math.min(heightDp*.62f,widthDp*.36f);
             float wantedDp=Math.min(desiredDp*scale/.75f,heightDp*.72f);
             wanted=Math.round(wantedDp*dm.density);
@@ -150,7 +150,8 @@ final class Board extends View {
                 new String[]{"qwertyuiop","asdfghjkl","zxcvbnm","@.-_/:?!'"};
         boolean abc=!ime.zh&&!ime.symbols;
         if(phone){
-            step=h/ (phonePortrait?10.30f:7.30f);
+            step=h/(phonePortrait?9.86f:7.30f);
+            float digitStep=step*(phonePortrait?.89f:1f);
             headerHeight=step*.48f;candidateHeight=step*.82f;top=headerHeight;padStart=right+1;
             int n=Math.min(OrbitIME.COUNT,ime.choices.length-ime.page*OrbitIME.COUNT);
             if(n>0){
@@ -164,11 +165,11 @@ final class Board extends View {
             }
             float keysTop=headerHeight+candidateHeight;
             if(phonePortrait){
-                for(int i=0;i<4;i++)addRow(left,right,keysTop+i*step,step,letters(digits[i]));
+                for(int i=0;i<4;i++)addRow(left,right,keysTop+i*digitStep,digitStep,letters(digits[i]));
             }else{
-                addRow(left,right,keysTop,step,letters("123456789.0-"));
+                addRow(left,right,keysTop,digitStep,letters("123456789.0-"));
             }
-            float letterTop=keysTop+numberRows*step;
+            float letterTop=keysTop+numberRows*digitStep;
             for(int i=0;i<4;i++){
                 String line=lines[i];
                 if(abc&&(ime.shift||ime.caps))line=line.toUpperCase(Locale.US);
@@ -331,6 +332,7 @@ final class Board extends View {
     }
     @Override protected void onDraw(Canvas c){
         int ink=color(0xff192534,0xffedf3ff),mute=color(0xff475970,0xffbbcee4);
+        int sub=color(0xff34485f,0xffcfe0f8);
         int accent=color(0xff154fc5,0xffa8c8ff);
         c.drawColor(color(0xffe8eef7,0xff171c26));
         if(rows.isEmpty())return;
@@ -343,12 +345,12 @@ final class Board extends View {
                 String preview=ime.draft.isEmpty()?"輸入完成後，選「搜尋」送出":ime.draft.substring(a,ime.cursor)+"│"+ime.draft.substring(ime.cursor,b);
                 text(c,preview,mid,bar,step*.31f,(right-left)*.96f,accent,true);
             }else if(ime.choices.length==0){
-                String help=ime.hint.isEmpty()?(ime.secure?"密碼欄位  ·  已停用建議":ime.symbols?"符號與數字":ime.zh?"繁體中文  ·  大千注音":"English  ·  QWERTY"):ime.hint;
-                text(c,help,mid,headerHeight+candidateHeight*.5f,step*.40f,(right-left)*.94f,mute,true);
+                String help=ime.hint.isEmpty()?(ime.secure?"密碼欄位 · 已停用":ime.symbols?"符號與數字":ime.zh?"中文 · 大千注音":"English · QWERTY"):ime.hint;
+                text(c,help,mid,headerHeight+candidateHeight*.5f,step*.38f,(right-left)*.94f,sub,true);
             }else{
                 String reading=!ime.hint.isEmpty()?ime.hint:!ime.code.isEmpty()?ime.code:!ime.english.isEmpty()?ime.english:"聯想詞";
-                text(c,reading,mid,bar,step*.34f,(right-left)*.72f,accent,true);
-                text(c,(ime.page+1)+"/"+ime.pages(),right-step*.42f,bar,step*.28f,step*1.4f,mute,false);
+                text(c,reading,mid,bar,step*.36f,(right-left)*.72f,accent,true);
+                text(c,(ime.page+1)+"/"+ime.pages(),right-step*.42f,bar,step*.30f,step*1.4f,sub,false);
             }
         }else{
             if(ime.play){
@@ -358,14 +360,14 @@ final class Board extends View {
             }
             if(ime.choices.length==0){
                 String help=ime.hint.isEmpty()?(ime.secure?"密碼欄位  ·  已停用建議":ime.symbols?"符號與數字":ime.zh?"繁體中文  ·  大千注音":"English  ·  QWERTY"):ime.hint;
-                text(c,help,mid,head,step*.365f,mid*.94f,mute,true);
-                text(c,"長按返回  刪除",left+step*1.28f,head,step*.30f,step*2.56f,mute,false);
-                text(c,"長按空白  切換語言",right-step*1.54f,head,step*.30f,step*3.12f,mute,false);
+                text(c,help,mid,head,step*.365f,mid*.94f,sub,true);
+                text(c,"長按返回  刪除",left+step*1.28f,head,step*.30f,step*2.56f,sub,false);
+                text(c,"長按空白  切換語言",right-step*1.54f,head,step*.30f,step*3.12f,sub,false);
             }else{
                 String reading=!ime.hint.isEmpty()?ime.hint:!ime.code.isEmpty()?ime.code:!ime.english.isEmpty()?ime.english:"聯想詞";
                 float w=getWidth()*.18f;
                 text(c,reading,left+w/2,head-step*.133f,step*.40f,w*.95f,accent,true);
-                text(c,(row==0?"OK 確認":"長按 OK 展開")+"   "+(ime.page+1)+"/"+ime.pages(),left+w/2,head+step*.237f,step*.236f,w*.92f,mute,false);
+                text(c,(row==0?"OK 確認":"長按 OK 展開")+"   "+(ime.page+1)+"/"+ime.pages(),left+w/2,head+step*.237f,step*.27f,w*.92f,sub,false);
             }
         }
         for(int r=0;r<rows.size();r++)for(int i=0;i<rows.get(r).size();i++){
@@ -374,12 +376,13 @@ final class Board extends View {
             boolean fn=r==bottomRow||v.equals("⌫")||v.equals("⇧");
             boolean action=v.equals("送出");
             boolean digit=phone?(r>0&&r<letterStart):(r>0&&r<bottomRow&&key.box.left>=padStart);
+            boolean quietDigit=phone&&digit;
             boolean arrow=v.equals("‹")||v.equals("›");
             float gap=new float[]{.032f,.054f,.082f,.11f}[ime.gapScale]*step;
             RectF b=new RectF(key.box);b.inset(gap*.85f,gap);
             boolean blocked=r>0&&ime.blocked(v);
             float x=b.centerX(),y=b.centerY(),rad=step*(action?.44f:.155f);
-            int fg=sel?0xffffffff:action?color(0xff08357b,0xffd9eaff):r==0&&i==1?accent:ink;
+            int fg=sel?0xffffffff:action?color(0xff08357b,0xffd9eaff):r==0&&i==1?accent:quietDigit?mute:ink;
             if(blocked){
                 fg=color(0xff8997a8,0xff798594);
                 box(c,b,color(0xffe0e7f0,0xff202735),rad);
@@ -393,7 +396,7 @@ final class Board extends View {
             }else if(r>0){
                 RectF shadow=new RectF(b);shadow.offset(0,step*.032f);
                 box(c,shadow,color(0xffbac6d6,0xff0e1319),rad);
-                box(c,b,action?color(0xffb6d4ff,0xff31568c):digit?color(0xffd5e6ff,0xff304562):fn?color(0xffd5e1f2,0xff37455b):color(0xffffffff,0xff293342),rad);
+                box(c,b,action?color(0xffb6d4ff,0xff31568c):quietDigit?color(0xffe1ecff,0xff2e4058):digit?color(0xffd5e6ff,0xff304562):fn?color(0xffd5e1f2,0xff37455b):color(0xffffffff,0xff293342),rad);
             }else if(phone&&!arrow){
                 box(c,b,color(0xfff9fbff,0xff202a36),step*.24f);
             }
@@ -415,9 +418,9 @@ final class Board extends View {
                 if(s.equals("搜尋")&&!phone)icon(c,s,x-max*.245f,y,step*.405f,fg);
                 text(c,s,x+(s.equals("搜尋")&&!phone?max*.145f:0),y,step*(phone?.40f:.375f),max*(phone?.88f:.68f),fg,true);
             }else{
-                float size=phone?(fn?.44f:r==0?.44f:digit?.56f:r==bottomRow?.44f:.50f)
+                float size=phone?(fn?.44f:r==0?.48f:quietDigit?.49f:r==bottomRow?.44f:.50f)
                         :(fn?.435f:r==0?.49f:.61f);
-                text(c,v,x,y,step*size,max,fg,sel||digit||r==0);
+                text(c,v,x,y,step*size,max,fg,sel||r==0||(digit&&!phone));
             }
         }
     }

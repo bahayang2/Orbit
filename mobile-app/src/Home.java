@@ -33,6 +33,13 @@ public final class Home extends Activity {
     private ConnectivityManager.NetworkCallback callback;
     private String sentText;
 
+    private String versionText(){
+        try{
+            android.content.pm.PackageInfo p=getPackageManager().getPackageInfo(getPackageName(),0);
+            return "v"+p.versionName;
+        }catch(android.content.pm.PackageManager.NameNotFoundException e){return "v?";}
+    }
+
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         Style ui=new Style(this);
@@ -49,11 +56,19 @@ public final class Home extends Activity {
         box.setGravity(Gravity.CENTER_VERTICAL);
         box.setPadding(ui.dp(XL),ui.dp(XL),ui.dp(XL),ui.dp(XL));
         page.addView(box,new ScrollView.LayoutParams(-1,-2,Gravity.CENTER_HORIZONTAL));
+        LinearLayout heading=new LinearLayout(this);heading.setOrientation(LinearLayout.HORIZONTAL);
+        heading.setBaselineAligned(true);
         TextView title=ui.line("星環手機輸入",TITLE,WHITE);
         title.setGravity(Gravity.CENTER_VERTICAL);
         title.setCompoundDrawablesRelativeWithIntrinsicBounds(getApplicationInfo().icon,0,0,0);
         title.setCompoundDrawablePadding(ui.dp(MD));
-        ui.add(box,title,0);
+        heading.addView(title,new LinearLayout.LayoutParams(-2,-2));
+        TextView version=ui.line(versionText(),NOTE,MUTED);
+        version.setGravity(Gravity.CENTER_VERTICAL);
+        version.setPadding(ui.dp(MD),0,0,0);
+        version.setTranslationY(ui.dp(2));
+        heading.addView(version,new LinearLayout.LayoutParams(-2,-2));
+        ui.add(box,heading,0);
         picker=ui.button("",false,v->choose());
         ui.add(box,picker,MD);
         status=ui.line("",BODY,ACCENT);
