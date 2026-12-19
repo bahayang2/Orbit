@@ -66,9 +66,16 @@ public final class PairStore {
         byte[] raw=new byte[32];
         new SecureRandom().nextBytes(raw);
         String sealed=LOCAL+encrypt(secret,new SecretKeySpec(raw,"AES"));
-        try(FileOutputStream out=new FileOutputStream(localFile(c))){
-            out.write(raw);
-            out.getFD().sync();
+        File target=localFile(c);
+        File temp=File.createTempFile(ALIAS+".",".tmp",target.getParentFile());
+        try{
+            try(FileOutputStream out=new FileOutputStream(temp)){
+                out.write(raw);
+                out.getFD().sync();
+            }
+            if(!temp.renameTo(target))throw new IOException("Unable to replace pairing key");
+        }finally{
+            if(temp.exists())temp.delete();
         }
         return sealed;
     }
