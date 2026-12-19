@@ -29,7 +29,11 @@ final class English {
         BufferedReader r=new BufferedReader(new InputStreamReader(in,"UTF-8"));
         for(String line;(line=r.readLine())!=null;){
             int tab=line.indexOf('\t');
-            if(tab>0)dictionary.add(line.substring(0,tab),Integer.parseInt(line.substring(tab+1)));
+            if(tab>0)try{
+                dictionary.add(line.substring(0,tab),Integer.parseInt(line.substring(tab+1)));
+            }catch(NumberFormatException malformed){
+                // Ignore a damaged frequency field instead of failing the whole dictionary.
+            }
         }
         size=dictionary.seen.size();
         for(List<String> group:dictionary.groups.values()){
