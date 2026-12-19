@@ -461,7 +461,7 @@ final class Board extends View {
         }
         if(action==MotionEvent.ACTION_UP){
             int pr=pressedRow,pc=pressedCol;pressedRow=pressedCol=-1;
-            if(locate(e.getX(),e.getY())&&(pr<0||(hitRow==pr&&hitCol==pc))){
+            if(pr>=0&&locate(e.getX(),e.getY())&&hitRow==pr&&hitCol==pc){
                 String v=rows.get(hitRow).get(hitCol).value;
                 if(hitRow>0&&ime.blocked(v)){invalidate();return true;}
                 if(hitRow==0&&row!=0){savedRow=row;savedCol=col;}
