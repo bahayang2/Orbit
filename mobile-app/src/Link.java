@@ -163,7 +163,7 @@ final class Link {
             return;
         }
         if(event.startsWith("STATE ")){state(event.substring(6));return;}
-        if(request!=null&&event.startsWith(id+" "))finish(event.substring(33));
+        if(request!=null&&id!=null&&event.startsWith(id+" "))finish(event.substring(33));
         else disconnect("DISCONNECTED");
     }
     void send(String editor,String command){
