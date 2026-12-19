@@ -451,7 +451,7 @@ public class OrbitIME extends InputMethodService {
             draft="";cursor=0;
         }
         EditorInfo info=getCurrentInputEditorInfo();
-        if(info.actionLabel!=null&&info.actionId!=0)ic.performEditorAction(info.actionId);
+        if(info!=null&&info.actionLabel!=null&&info.actionId!=0)ic.performEditorAction(info.actionId);
         else if(!sendDefaultEditorAction(true))sendDownUpKeyEvents(66);
     }
     void tap(String k){
