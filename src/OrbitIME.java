@@ -25,7 +25,7 @@ public class OrbitIME extends InputMethodService {
         lastEnd=-1;learnedLast=false;
     }
     private int endOfWord(String word){
-        if(play)return draft.startsWith(word,cursor-word.length())?cursor:-1;
+        if(play)return cursor>=word.length()&&draft.startsWith(word,cursor-word.length())?cursor:-1;
         InputConnection ic=getCurrentInputConnection();
         if(ic==null)return -1;
         ExtractedTextRequest request=new ExtractedTextRequest();
@@ -205,7 +205,9 @@ public class OrbitIME extends InputMethodService {
         try{
             String label=pm.getApplicationLabel(pm.getApplicationInfo(pkg,0)).toString()
                 .replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"," ").trim();
-            if(!label.isEmpty()&&label.length()<=64)name=label;
+            if(label.codePointCount(0,label.length())>64)
+                label=label.substring(0,label.offsetByCodePoints(0,64));
+            if(!label.isEmpty())name=label;
         }catch(android.content.pm.PackageManager.NameNotFoundException|SecurityException unavailable){
             // A package hidden by Android's visibility rules still has a stable package name.
         }
