@@ -13,6 +13,9 @@ import tw.local.orbitphone.Discovery;
 
 final class Remote {
     private static final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private static final ScheduledExecutorService timers=Executors.newSingleThreadScheduledExecutor();
+    private static final ExecutorService events=Executors.newSingleThreadExecutor();
+    private static final ExecutorService reader=Executors.newSingleThreadExecutor();
     private static final Handler main=new Handler(Looper.getMainLooper());
     private static String key;
     private static Remote active;
@@ -44,19 +47,29 @@ final class Remote {
         if(active!=null&&active.pairing==callback)stop();
     }
     static void configure(String value){
-        stop();
+        stop("REVOKED");
         key=value;
     }
     static void stopInput(){
         if(active!=null&&active.ime!=null)stop();
     }
-    private static void stop(){
+    private static void stop(){stop("OFF");}
+    private static void stop(String reason){
         if(active!=null){
             Remote old=active;
             active=null;
             old.closed=true;
             old.discovery.close();
             if(old.listener!=null)close(old.listener);
+            Wire channel=old.channel;
+            if(channel!=null){
+                timers.schedule(channel::close,150,TimeUnit.MILLISECONDS);
+                events.execute(()->{
+                    try{channel.send("STATE "+reason);}
+                    catch(IOException|GeneralSecurityException disconnected){/* EOF also ends the session */}
+                    finally{channel.close();}
+                });
+            }
             if(old.client!=null)close(old.client);
         }
     }
@@ -83,6 +96,8 @@ final class Remote {
     private volatile boolean closed;
     private volatile ServerSocket listener;
     private volatile Socket client;
+    private volatile Wire channel;
+    private String lastState;
 
     private Remote(String secret,OrbitIME ime,Pairing pairing){
         this.secret=secret;
@@ -107,20 +122,41 @@ final class Remote {
             server.bind(new InetSocketAddress(Wire.PORT),4);
             if(ime!=null)discovery.start(secret);
             while(!closed){
-                try(Socket socket=server.accept()){
+                Socket socket=server.accept();
+                boolean transferred=false;
+                try{
                     client=socket;
                     if(closed)return;
                     socket.setSoTimeout(2500);
-                    Runnable expire=()->close(socket);
-                    main.postDelayed(expire,5000);
+                    ScheduledFuture<?> expire=timers.schedule(()->close(socket),5,TimeUnit.SECONDS);
                     try{
-                        Wire.reply(socket,secret,this::dispatch);
+                        if(ime!=null){
+                            Wire wire=new Wire(socket,secret,true);
+                            String first=wire.receive();
+                            expire.cancel(false);
+                            if(first.equals("CHECK")){
+                                socket.setSoTimeout(6500);
+                                String initial=dispatch(socket,"CHECK");
+                                wire.send(initial);
+                                if(!closed&&!initial.equals("OFF")){
+                                    client=null;
+                                    Wire previous=channel;
+                                    channel=wire;
+                                    if(previous!=null)previous.close();
+                                    if(closed){wire.close();return;}
+                                    transferred=true;
+                                    reader.execute(()->serve(socket,wire,initial));
+                                }
+                            }else wire.send(dispatch(socket,first));
+                            continue;
+                        }
+                        Wire.reply(socket,secret,message->dispatch(socket,message));
                         if(issued!=null||storageFailed){finishPairing(issued!=null);return;}
                     }
                     catch(IOException|GeneralSecurityException invalid){
                         if(issued!=null||storageFailed){finishPairing(false);return;}
-                    }finally{main.removeCallbacks(expire);}
-                }
+                    }finally{expire.cancel(false);}
+                }finally{if(!transferred)close(socket);}
             }
         }catch(IOException|SecurityException e){
             if(pairing!=null){finishPairing(false);return;}
@@ -132,9 +168,59 @@ final class Remote {
             });
         }finally{discovery.close();}
     }
-    private String dispatch(String request){
+    private void serve(Socket socket,Wire wire,String initial){
+        main.post(()->{
+            if(channel==wire){lastState=initial;changed();}
+        });
+        try{
+            while(!closed&&channel==wire){
+                String message=wire.receive();
+                if(closed||channel!=wire)return;
+                wire.send(message.equals("PING")?"PONG":dispatch(socket,message));
+            }
+        }catch(IOException|GeneralSecurityException disconnected){
+            // A new authenticated connection can resume this editor's receipt history.
+        }finally{
+            if(!closed)wire.close();
+            main.post(()->{if(channel==wire)channel=null;});
+        }
+    }
+    static void changed(){
+        Remote r=active;
+        if(r==null)return;
+        Wire wire=r.channel;
+        if(wire==null)return;
+        String state=r.ime.receivePhone(r.token,"CHECK");
+        if(state.equals(r.lastState))return;
+        r.lastState=state;
+        events.execute(()->{
+            if(r.closed||r.channel!=wire)return;
+            try{wire.send("STATE "+state);}
+            catch(IOException|GeneralSecurityException e){wire.close();}
+        });
+    }
+    // Owned by the IME thread and discarded with this editor. Never cache user text.
+    private final java.util.LinkedHashMap<String,String> receipts=new java.util.LinkedHashMap<>();
+    private String execute(String request){
+        if(request.equals("CHECK"))return ime.receivePhone(token,request);
+        if(request.length()<34||request.charAt(32)!=' ')return "FAILED";
+        String id=request.substring(0,32);
+        if(!id.matches("[0-9a-f]{32}"))return "FAILED";
+        String command=request.substring(33);
+        if(!command.startsWith("TEXT "+token+"\n")&&!command.startsWith("EDIT "+token+"\n"))
+            return id+" STALE";
+        String result=receipts.get(id);
+        if(result==null){
+            receipts.put(id,"UNKNOWN");
+            result=ime.receivePhone(token,command);
+            receipts.put(id,result);
+            if(receipts.size()>128)receipts.remove(receipts.keySet().iterator().next());
+        }
+        return id+" "+result;
+    }
+    private String dispatch(Socket source,String request){
         FutureTask<String> task=new FutureTask<>(()->{
-            if(active!=this||client.isClosed())return "OFF";
+            if(active!=this||source.isClosed())return "OFF";
             if(pairing!=null){
                 if(!request.equals("PAIR")||SystemClock.elapsedRealtime()>=expires)return "OFF";
                 String candidate=Wire.token();
@@ -142,7 +228,7 @@ final class Remote {
                 issued=candidate;
                 return "PAIRED "+issued;
             }
-            return ime.receivePhone(token,request);
+            return execute(request);
         });
         main.post(task);
         try{return task.get(2,TimeUnit.SECONDS);}
@@ -151,7 +237,7 @@ final class Remote {
             android.util.Log.w("Orbit","Remote input not confirmed");
         }
         task.cancel(false);
-        close(client);
+        close(source);
         return "FAILED";
     }
 }

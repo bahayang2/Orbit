@@ -1,0 +1,167 @@
+package tw.local.orbitphone;
+
+import java.io.*;
+import java.net.*;
+import java.security.GeneralSecurityException;
+import java.util.concurrent.*;
+
+/** One foreground connection. Session state and callbacks are serialized on the control thread. */
+final class Link {
+    interface Listener {
+        void state(String host,String status);
+        void result(String reply);
+        void interrupted();
+    }
+    private final ScheduledExecutorService control=Executors.newSingleThreadScheduledExecutor();
+    private final ExecutorService io=Executors.newFixedThreadPool(4);
+    private final Listener listener;
+    private final String secret;
+    private String host,ready,request,target,id;
+    private Wire wire;
+    private int attempt,failures;
+    private boolean retried,resuming;
+    private volatile boolean stopped;
+    private ScheduledFuture<?> retry,deadline,heartbeat;
+
+    Link(String host,String secret,Listener listener){
+        this.host=host;
+        this.secret=secret;
+        this.listener=listener;
+    }
+    void start(){post(this::connect);}
+    void networkChanged(){
+        post(()->{
+            failures=0;
+            disconnect("CONNECTING");
+            retry.cancel(false);
+            connect();
+        });
+    }
+    void stop(){
+        if(stopped)return;
+        stopped=true;
+        control.execute(()->{
+            if(wire!=null)wire.close();
+            io.shutdownNow();
+            control.shutdownNow();
+        });
+    }
+    private boolean post(Runnable task){
+        if(stopped)return false;
+        try{control.execute(task);return true;}
+        catch(RejectedExecutionException closed){return false;}
+    }
+    private void connect(){
+        if(stopped)return;
+        int n=++attempt;
+        String cached=host;
+        if(!cached.isEmpty())io.execute(()->dial(n,cached));
+        control.schedule(()->{
+            if(n!=attempt||wire!=null||stopped)return;
+            io.execute(()->{
+                try{
+                    String found=Discovery.find(secret);
+                    if(!found.equals(cached))post(()->{
+                        if(n==attempt&&wire==null&&!stopped)io.execute(()->dial(n,found));
+                    });
+                }catch(IOException|GeneralSecurityException|SecurityException unavailable){
+                    // The cached address can still work on networks without broadcasts.
+                }
+            });
+        },cached.isEmpty()?0:100,TimeUnit.MILLISECONDS);
+        retry=control.schedule(()->disconnect("WAITING"),1400,TimeUnit.MILLISECONDS);
+    }
+    private void dial(int n,String address){
+        try(Socket socket=new Socket()){
+            socket.connect(new InetSocketAddress(address,Wire.PORT),600);
+            socket.setSoTimeout(850);
+            Wire candidate=new Wire(socket,secret,false);
+            candidate.send("CHECK");
+            String initial=candidate.receive();
+            if(!initial.matches("READY [0-9a-f]{32}|BUSY|OFF"))return;
+            socket.setSoTimeout(2200);
+            if(!post(()->{
+                if(stopped||n!=attempt||wire!=null){candidate.close();return;}
+                retry.cancel(false);
+                wire=candidate;
+                host=address;
+                failures=0;
+                heartbeat=control.scheduleWithFixedDelay(()->write("PING"),900,900,TimeUnit.MILLISECONDS);
+                state(initial);
+                if(resuming){
+                    resuming=false;
+                    if(!target.equals(ready))finish("UNKNOWN");
+                    else write(request);
+                }
+            }))return;
+            while(!stopped){
+                String event=candidate.receive();
+                if(!post(()->{if(wire==candidate)receive(event);}))return;
+            }
+        }catch(IOException|GeneralSecurityException|SecurityException lost){
+            post(()->{if(n==attempt&&wire!=null&&host.equals(address))disconnect("DISCONNECTED");});
+        }
+    }
+    private void write(String message){
+        Wire current=wire;
+        if(current==null||stopped)return;
+        io.execute(()->{
+            try{current.send(message);}
+            catch(IOException|GeneralSecurityException lost){
+                post(()->{if(wire==current)disconnect("DISCONNECTED");});
+            }
+        });
+    }
+    private void disconnect(String reason){
+        if(stopped)return;
+        ++attempt;
+        ready=null;
+        if(retry!=null)retry.cancel(false);
+        if(heartbeat!=null)heartbeat.cancel(false);
+        if(wire!=null){wire.close();wire=null;}
+        listener.state(host,reason);
+        if(request!=null){
+            listener.interrupted();
+            if(retried||reason.equals("OFF")||reason.equals("REVOKED"))finish("UNKNOWN");
+            else{
+                retried=resuming=true;
+                deadline.cancel(false);
+                deadline=control.schedule(()->finish("UNKNOWN"),2900,TimeUnit.MILLISECONDS);
+            }
+        }
+        if(reason.equals("REVOKED")){stop();return;}
+        int delay=Math.min(1000,100<<Math.min(4,failures++));
+        retry=control.schedule(this::connect,delay,TimeUnit.MILLISECONDS);
+    }
+    private void state(String status){
+        if(status.equals("OFF")||status.equals("REVOKED")){disconnect(status);return;}
+        ready=status.startsWith("READY ")?status.substring(6):null;
+        listener.state(host,status);
+    }
+    private void receive(String event){
+        if(event.equals("PONG"))return;
+        if(event.startsWith("STATE ")){state(event.substring(6));return;}
+        if(request!=null&&event.startsWith(id+" "))finish(event.substring(33));
+        else disconnect("DISCONNECTED");
+    }
+    void send(String editor,String command){
+        post(()->{
+            if(!editor.equals(ready)||wire==null){listener.result("STALE");return;}
+            target=editor;
+            id=Wire.token();
+            request=id+" "+command;
+            retried=false;
+            write(request);
+            deadline=control.schedule(()->{
+                if(wire==null)finish("UNKNOWN");
+                else disconnect("DISCONNECTED");
+            },2300,TimeUnit.MILLISECONDS);
+        });
+    }
+    private void finish(String result){
+        resuming=false;
+        deadline.cancel(false);
+        request=target=id=null;
+        listener.result(result);
+    }
+}

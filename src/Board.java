@@ -45,10 +45,10 @@ final class Board extends View {
         if(ime.choices.length==0)return;
         gridIndex=Math.min(ime.choices.length-1,ime.page*6+(row==0?Math.max(0,col-1):0));
         if(row!=0){savedRow=row;savedCol=col;}
-        row=0;col=1;expanded=true;invalidate();
+        row=0;col=1;expanded=true;invalidate();Remote.changed();
     }
     void closeGrid(){
-        expanded=false;row=savedRow;col=savedCol;anchor=-1;update();
+        expanded=false;row=savedRow;col=savedCol;anchor=-1;update();Remote.changed();
     }
     void turnGrid(int d){
         int n=(ime.choices.length+GRID-1)/GRID;

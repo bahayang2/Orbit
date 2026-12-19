@@ -150,6 +150,7 @@ public class OrbitIME extends InputMethodService {
     private void cancelPress(){
         if(board!=null){board.removeCallbacks(longPress);board.removeCallbacks(eraseLoop);}
         confirming=false;longAction=false;
+        Remote.changed();
     }
     private final Runnable backDelete=()->{
         if(!held.get(KeyEvent.KEYCODE_BACK)||backDeleted||!isInputViewShown())return;
@@ -230,13 +231,12 @@ public class OrbitIME extends InputMethodService {
             if(edit==null)return "STALE";
             hint="";
             switch(edit){
-                case BACKSPACE:erase();break;
+                case BACKSPACE:return erase();
                 case LEFT:case RIGHT:
                     board.leaveCandidates();
-                    if(!moveCursor(edit==Wire.Edit.LEFT?-1:1))return "FAILED";
-                    break;
+                    return moveCursor(edit==Wire.Edit.LEFT?-1:1);
             }
-            return "EDITED";
+            return "FAILED";
         }
         String prefix="TEXT "+token+"\n";
         if(!request.startsWith(prefix))return "STALE";
@@ -256,7 +256,8 @@ public class OrbitIME extends InputMethodService {
         sessionActive=false;clearSession();if(board!=null)board.reset();super.onFinishInputView(finishing);
     }
     @Override public void onFinishInput(){stopPhone();sessionActive=false;clearSession();super.onFinishInput();}
-    void refresh(){if(board!=null)board.update();}
+    void refresh(){if(board!=null)board.update();Remote.changed();}
+    @Override public void onWindowShown(){super.onWindowShown();Remote.changed();}
     String action(){
         EditorInfo e=getCurrentInputEditorInfo();if(e==null)return "完成";
         switch(e.imeOptions&255){
@@ -330,66 +331,76 @@ public class OrbitIME extends InputMethodService {
         if(english.length()>40){clearCandidates();return;}
         choices=dictionary.suggest(english);page=0;
     }
-    private void eraseText(){
+    private String eraseText(){
         InputConnection ic=getCurrentInputConnection();
+        String result="EDITED";
         boolean shorten=!secure&&!english.isEmpty();
         if(play){
-            if(cursor==0){clearCandidates();return;}
+            if(cursor==0){clearCandidates();return "BOUNDARY";}
             shorten=shorten&&draft.substring(0,cursor).endsWith(english);
             int i=draft.offsetByCodePoints(cursor,-1);
             draft=draft.substring(0,i)+draft.substring(cursor);cursor=i;
         }else if(ic!=null){
             CharSequence sel=secure?null:ic.getSelectedText(0);
             if(sel!=null&&sel.length()>0){
-                ic.commitText("",1);
+                if(!ic.commitText("",1))return "FAILED";
                 shorten=false;
             }else{
                 shorten=shorten&&english.equals(String.valueOf(ic.getTextBeforeCursor(english.length(),0)));
+                CharSequence before=secure?null:ic.getTextBeforeCursor(1,0);
+                if(before!=null&&before.length()==0){clearCandidates();return "BOUNDARY";}
                 if(!ic.deleteSurroundingTextInCodePoints(1,0)){
                     sendDownUpKeyEvents(67);
+                    result="UNKNOWN";
                     shorten=false;
                 }
             }
-        }else shorten=false;
+        }else return "FAILED";
         if(shorten&&english.length()>1){
             english=english.substring(0,english.length()-1);
             choices=dictionary.suggest(english);page=0;
         }else clearCandidates();
+        return result;
     }
-    void erase(){
+    String erase(){
         hint="";forgetSelection();
+        String result="EDITED";
         if(!code.isEmpty()){
             readCode(code.substring(0,code.length()-1));
-        }else eraseText();
+        }else result=eraseText();
         if(board.expanded||board.row==0)board.leaveCandidates();refresh();
+        return result;
     }
-    boolean moveCursor(int step){
+    String moveCursor(int step){
         settle();
-        boolean moved=true;
+        String result="EDITED";
         if(play){
             if((step<0&&cursor>0)||(step>0&&cursor<draft.length()))cursor=draft.offsetByCodePoints(cursor,step);
+            else result="BOUNDARY";
         }else{
             InputConnection ic=getCurrentInputConnection();
-            if(ic==null)moved=false;
+            if(ic==null)result="FAILED";
             else{
                 ExtractedText text=secure?null:ic.getExtractedText(new ExtractedTextRequest(),0);
                 if(text==null||text.text==null||text.selectionStart<0||text.selectionEnd<0||
                         Math.max(text.selectionStart,text.selectionEnd)>text.text.length()){
                     sendDownUpKeyEvents(step<0?21:22);
+                    result="UNKNOWN";
                 }else{
                     int at=step<0?Math.min(text.selectionStart,text.selectionEnd)
                             :Math.max(text.selectionStart,text.selectionEnd);
                     if(text.selectionStart==text.selectionEnd){
                         if((step<0&&at>0)||(step>0&&at<text.text.length()))
                             at=Character.offsetByCodePoints(text.text,at,step);
+                        else result="BOUNDARY";
                     }
                     int position=text.startOffset+at;
-                    moved=ic.setSelection(position,position);
+                    if(result.equals("EDITED")&&!ic.setSelection(position,position))result="FAILED";
                 }
             }
         }
         refresh();
-        return moved;
+        return result;
     }
     private void submit(){
         InputConnection ic=getCurrentInputConnection();
@@ -442,6 +453,7 @@ public class OrbitIME extends InputMethodService {
             if(!confirming&&n==0){
                 stopMove();
                 confirming=true;confirmKey=k;longAction=false;
+                Remote.changed();
                 board.postDelayed(longPress,430);board.invalidate();
             }else if(confirming&&confirmKey==k&&n>0&&!longAction&&
                     (event.isLongPress()||event.getEventTime()-event.getDownTime()>=420)){

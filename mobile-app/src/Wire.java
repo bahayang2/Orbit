@@ -34,18 +34,25 @@ public final class Wire {
     private final DataInputStream in;
     private final DataOutputStream out;
     private final byte[] challenge;
-    private byte[] requestNonce;
+    private final Socket socket;
+    private final boolean server;
+    private long sent,received;
+    private byte[] firstNonce;
 
-    private Wire(Socket socket,String hex,boolean server)throws IOException{
+    public Wire(Socket socket,String hex,boolean server)throws IOException{
+        this.socket=socket;
+        this.server=server;
+        socket.setTcpNoDelay(true);
         if(!hex.matches("[0-9a-fA-F]{32}"))throw new IOException("Invalid key");
         byte[] raw=new byte[16];
         for(int i=0;i<16;i++)raw[i]=(byte)Integer.parseInt(hex.substring(i*2,i*2+2),16);
         key=new SecretKeySpec(raw,"AES");
         in=new DataInputStream(socket.getInputStream());
-        out=new DataOutputStream(socket.getOutputStream());
+        out=new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));
         if(server){
             challenge=randomBytes(16);
             out.write(challenge);
+            out.flush();
         }else{
             challenge=new byte[16];
             in.readFully(challenge);
@@ -55,37 +62,44 @@ public final class Wire {
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(mode,key,new GCMParameterSpec(128,nonce));
         cipher.updateAAD(challenge);
-        cipher.updateAAD(new byte[]{(byte)(requestNonce==null?1:2)});
-        if(requestNonce!=null)cipher.updateAAD(requestNonce);
-        requestNonce=nonce;
+        boolean writing=mode==Cipher.ENCRYPT_MODE;
+        boolean fromTV=server==writing;
+        long seq=writing?sent++:received++;
+        cipher.updateAAD(ByteBuffer.allocate(10).put((byte)2).put((byte)(fromTV?1:0)).putLong(seq).array());
+        if(!fromTV&&seq==0)firstNonce=nonce;
+        else cipher.updateAAD(firstNonce);
         return cipher;
     }
-    private void send(String message)throws IOException,GeneralSecurityException{
+    public synchronized void send(String message)throws IOException,GeneralSecurityException{
         byte[] nonce=randomBytes(12);
         byte[] data=cipher(Cipher.ENCRYPT_MODE,nonce).doFinal(message.getBytes(StandardCharsets.UTF_8));
         out.writeInt(data.length);
         out.write(nonce);
         out.write(data);
+        out.flush();
     }
-    private String receive()throws IOException,GeneralSecurityException{
+    public String receive()throws IOException,GeneralSecurityException{
         int size=in.readInt();
-        if(size<17||size>65616)throw new IOException("Invalid frame");
+        if(size<17||size>65728)throw new IOException("Invalid frame");
         byte[] nonce=new byte[12],data=new byte[size];
         in.readFully(nonce);
         in.readFully(data);
         byte[] clear=cipher(Cipher.DECRYPT_MODE,nonce).doFinal(data);
         return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(clear)).toString();
     }
-    public static String request(String address,String key,String message)throws IOException,GeneralSecurityException{
-        return request(address,key,message,3000);
+    public void close(){
+        try{socket.close();}catch(IOException ignored){/* already disconnected */}
     }
-    static String request(String address,String key,String message,int timeout)throws IOException,GeneralSecurityException{
+    public static String request(String address,String key,String message)throws IOException,GeneralSecurityException{
         try(Socket socket=new Socket()){
-            socket.connect(new InetSocketAddress(address,PORT),timeout);
+            socket.connect(new InetSocketAddress(address,PORT),3000);
             socket.setSoTimeout(5000);
             Wire wire=new Wire(socket,key,false);
-            wire.send(message);
-            return wire.receive();
+            boolean command=message.startsWith("TEXT ")||message.startsWith("EDIT ");
+            String prefix=command?token()+" ":"";
+            wire.send(prefix+message);
+            String reply=wire.receive();
+            return reply.startsWith(prefix)?reply.substring(prefix.length()):reply;
         }
     }
     public static void reply(Socket socket,String key,Function<String,String> handler)

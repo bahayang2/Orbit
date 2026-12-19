@@ -2,6 +2,8 @@ package tw.local.orbitphone;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.os.Bundle;
 import android.text.*;
 import android.view.*;
@@ -16,14 +18,16 @@ public final class Home extends Activity {
     private static final int SCAN=1, LIMIT=65536;
     private String address,secret,token,lastTarget;
     private int generation,bytes;
-    private boolean foreground,checking,sending,joining;
+    private boolean foreground,sending,joining;
     private TextView status,count,notice;
     private LinearLayout input;
     private EditText draft;
     private Button scan,send,forget;
     private final Button[] edits=new Button[Wire.Edit.values().length];
     private final java.util.ArrayDeque<Wire.Edit> pending=new java.util.ArrayDeque<>();
-    private final Runnable check=this::checkTarget;
+    private Link link;
+    private ConnectivityManager.NetworkCallback callback;
+    private String sentText;
 
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
@@ -139,9 +143,9 @@ public final class Home extends Activity {
     }
     private void disconnect(){
         generation++;
-        status.removeCallbacks(check);
+        closeLink();
         secret=address=token=lastTarget=null;
-        checking=joining=false;
+        joining=false;
     }
     @Override protected void onResume(){
         super.onResume();
@@ -150,12 +154,21 @@ public final class Home extends Activity {
     }
     @Override protected void onPause(){
         foreground=false;
-        status.removeCallbacks(check);
-        if(checking){generation++;checking=false;}
-        token=null;
-        pending.clear();
+        closeLink();
         refresh();
         super.onPause();
+    }
+    private void closeLink(){
+        if(callback!=null){
+            getSystemService(ConnectivityManager.class).unregisterNetworkCallback(callback);
+            callback=null;
+        }
+        if(link!=null){link.stop();link=null;}
+        if(sending)notice.setText("無法確認是否送達，請先核對電視畫面。");
+        sending=false;
+        sentText=null;
+        token=null;
+        pending.clear();
     }
     @Override protected void onActivityResult(int code,int result,Intent data){
         super.onActivityResult(code,result,data);
@@ -171,8 +184,7 @@ public final class Home extends Activity {
             return;
         }
         generation++;
-        checking=false;
-        status.removeCallbacks(check);
+        closeLink();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         joining=true;
         status.setText("正在驗證電視…");
@@ -218,40 +230,53 @@ public final class Home extends Activity {
             });
         },"OrbitPhone").start();
     }
-    static String locate(String host,String key)throws IOException,GeneralSecurityException{
-        if(!host.isEmpty()){
-            try{return host+" "+Wire.request(host,key,"CHECK",900);}
-            catch(IOException|GeneralSecurityException unavailable){
-                // An address can be reassigned to another device after DHCP renewal.
-            }
-        }
-        String discovered=Discovery.find(key);
-        return discovered+" "+Wire.request(discovered,key,"CHECK",900);
-    }
     private void checkTarget(){
-        status.removeCallbacks(check);
-        if(!foreground||joining||checking||sending||secret==null)return;
-        checking=true;
-        String host=address,key=secret;
-        network(()->locate(host,key),response->{
-            checking=false;
-            int split=response.indexOf(' ');
-            String reply=response.substring(split+1);
+        if(!foreground||joining||link!=null||secret==null)return;
+        int epoch=++generation;
+        link=new Link(address,secret,new Link.Listener(){
+            private void ui(Runnable task){
+                runOnUiThread(()->{if(epoch==generation&&link!=null)task.run();});
+            }
+            public void state(String host,String reply){ui(()->showState(host,reply));}
+            public void result(String reply){ui(()->ack(reply));}
+            public void interrupted(){ui(()->{pending.clear();refresh();});}
+        });
+        Link current=link;
+        current.start();
+        callback=new ConnectivityManager.NetworkCallback(){
+            private Network previous;
+            @Override public void onAvailable(Network next){
+                if(previous!=null&&!previous.equals(next))current.networkChanged();
+                previous=next;
+            }
+            @Override public void onLost(Network old){
+                if(old.equals(previous))current.networkChanged();
+            }
+        };
+        getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(callback);
+    }
+    private void showState(String host,String reply){
             token=null;
             if(reply.matches("READY [0-9a-f]{32}")){
-                address=response.substring(0,split);
-                if(!address.equals(host))PairStore.rememberHost(this,address);
+                if(!address.equals(host)){address=host;PairStore.rememberHost(this,address);}
                 token=reply.substring(6);
                 if(lastTarget!=null&&!lastTarget.equals(token)&&bytes>0)
                     notice.setText("電視已切換輸入欄。請確認新位置後再送出。");
                 else if(lastTarget==null)notice.setText("確認電視上的輸入位置後再送出。");
                 lastTarget=token;
             }
-            String label=token!=null?"電視鍵盤已就緒":"BUSY".equals(reply)?"請先完成電視選字":"自動連線中，請在電視開啟星環鍵盤";
-            if(!label.contentEquals(status.getText()))status.setText(label);
-            if(foreground)status.postDelayed(check,2000);
+            if(token==null)pending.clear();
+            String label;
+            switch(reply){
+                case "BUSY":label="請先完成電視選字";break;
+                case "OFF":label="電視鍵盤已關閉";break;
+                case "REVOKED":label="電視已撤銷配對，請重新掃描";break;
+                case "CONNECTING":case "DISCONNECTED":label="連線中斷，正在重新連線…";break;
+                case "WAITING":label="等候連線，請確認網路和電視鍵盤";break;
+                default:label="電視鍵盤已就緒";
+            }
+            status.setText(label);
             refresh();
-        });
     }
     private void send(Wire.Edit edit){
         if(!(edit==null?send:edits[edit.ordinal()]).isEnabled())return;
@@ -259,40 +284,39 @@ public final class Home extends Activity {
             pending.addLast(edit);
             if(sending){refresh();return;}
         }
-        status.removeCallbacks(check);
-        if(checking){generation++;checking=false;}
         transmit();
     }
     private void transmit(){
         Wire.Edit edit=pending.peekFirst();
         boolean typing=edit==null;
         if(typing)getSystemService(InputMethodManager.class).hideSoftInputFromWindow(draft.getWindowToken(),0);
-        String host=address,key=secret,text=typing?draft.getText().toString():null;
-        String request=typing?"TEXT "+token+"\n"+text:edit.request(token);
+        sentText=typing?draft.getText().toString():null;
+        String request=typing?"TEXT "+token+"\n"+sentText:edit.request(token);
         sending=true;
         notice.setText(typing?"正在送出文字…":"正在操作電視…");
         refresh();
-        network(()->Wire.request(host,key,request),reply->{
+        link.send(token,request);
+    }
+    private void ack(String reply){
+            String text=sentText;
+            sentText=null;
+            boolean typing=text!=null;
             sending=false;
-            if(typing?("OK".equals(reply)||"DRAFT".equals(reply)):"EDITED".equals(reply)){
+            if(typing?("OK".equals(reply)||"DRAFT".equals(reply)):"EDITED".equals(reply)||"BOUNDARY".equals(reply)){
                 if(!typing){
                     pending.pollFirst();
                     if(!pending.isEmpty()){transmit();return;}
                 }
                 if(typing&&text.contentEquals(draft.getText()))draft.setText("");
                 notice.setText(!typing?"電視已接收操作。":"OK".equals(reply)?"電視已接收文字。":"已放入電視草稿，請在電視按「搜尋」。");
-                if(foreground)status.postDelayed(check,2000);
+                if(reply.equals("BOUNDARY"))notice.setText("已到文字邊界。");
             }else{
                 pending.clear();
-                token=null;
                 if("STALE".equals(reply))notice.setText("電視已切換輸入欄，未送出。請確認新位置後再送。");
                 else if("BUSY".equals(reply))notice.setText("電視忙碌中，請完成選字後再送。");
                 else if("FAILED".equals(reply)||"OFF".equals(reply))notice.setText("電視無法執行，請確認輸入欄。");
                 else notice.setText("無法確認是否送達。請核對電視畫面，以免重複輸入。");
-                status.setText("正在重新連線…");
-                checkTarget();
             }
             refresh();
-        });
     }
 }
