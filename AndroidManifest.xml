@@ -1,14 +1,17 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="tw.local.orbitime" android:versionCode="215" android:versionName="22.4">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="tw.local.orbitime" android:versionCode="219" android:versionName="22.8">
+ <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+ <uses-feature android:name="android.hardware.microphone" android:required="false"/>
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
  <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
  <uses-feature android:name="android.software.leanback" android:required="false"/>
- <application android:allowBackup="false" android:label="星環注音 TV" android:icon="@drawable/mark" android:banner="@drawable/mark" android:theme="@android:style/Theme.Material.NoActionBar">
+ <application android:allowBackup="false" android:usesCleartextTraffic="false" android:label="星環注音 TV" android:icon="@drawable/mark" android:banner="@drawable/mark" android:theme="@android:style/Theme.Material.NoActionBar">
   <service android:name=".OrbitIME" android:permission="android.permission.BIND_INPUT_METHOD" android:exported="true">
    <intent-filter><action android:name="android.view.InputMethod"/></intent-filter>
    <meta-data android:name="android.view.im" android:resource="@xml/method"/>
   </service>
+  <activity android:name="tw.local.orbitphone.VoiceSetup" android:exported="false"/>
   <activity android:name=".Customize" android:exported="false"/>
   <activity android:name=".PairScreen" android:exported="false" android:excludeFromRecents="true"/>
   <activity android:name=".Home" android:exported="true" android:windowSoftInputMode="adjustResize">

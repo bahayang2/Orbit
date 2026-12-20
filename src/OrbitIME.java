@@ -8,10 +8,13 @@ import android.view.inputmethod.*;
 import java.io.*;
 import java.util.*;
 import tw.local.orbitphone.Wire;
+import tw.local.orbitphone.SpeechInput;
 
 public class OrbitIME extends InputMethodService {
     private Words words;
     private English dictionary;
+    private final SpeechInput speech=new SpeechInput(this);
+    DangbeiVoiceKey remoteMic;
     private android.content.SharedPreferences style,history;
     boolean dynamic,personal,compactDigits,contrast;
     long pressStart;
@@ -125,7 +128,7 @@ public class OrbitIME extends InputMethodService {
     static final int COUNT=6;
     private final SparseBooleanArray held=new SparseBooleanArray();
     private boolean longAction, confirming,backDeleted;
-    private int confirmKey;
+    private int confirmKey,voiceKey=-1;
     private int direction, ticks, deleted;
     private final Runnable autoMove=new Runnable(){
         public void run(){
@@ -147,7 +150,8 @@ public class OrbitIME extends InputMethodService {
         }
     };
     private final Runnable longPress=()->{
-        if(!confirming||longAction||!isInputViewShown())return;
+        if(!confirming||longAction||!isInputViewShown()||board.key().equals("語音"))return;
+        if(speech.active()){speech.cancel();hint="";}
         longAction=true;
         if(board.expanded){board.closeGrid();return;}
         if(board.key().equals("⌫")){deleted=0;eraseLoop.run();}
@@ -190,7 +194,7 @@ public class OrbitIME extends InputMethodService {
     @Override public View onCreateInputView(){return board=new Board(this);}
     private void clearCandidates(){choices=Words.NONE;contextWord=english=code=correctionTail="";page=0;if(words!=null)reading=words.lookup("");}
     private void clearSession(){
-        stopMove();cancelPress();releaseBack();held.clear();clearCandidates();draft=hint="";cursor=0;
+        speech.cancel();voiceKey=-1;stopMove();cancelPress();releaseBack();held.clear();clearCandidates();draft=hint="";cursor=0;
         forgetSelection();shift=caps=symbols=false;
     }
     private InputConnection phoneTarget;
@@ -204,6 +208,48 @@ public class OrbitIME extends InputMethodService {
             (cls==InputType.TYPE_CLASS_TEXT&&(variation==InputType.TYPE_TEXT_VARIATION_PASSWORD||
                 variation==InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD||
                 variation==InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD));
+    }
+    boolean voiceField(){
+        EditorInfo info=getCurrentInputEditorInfo();
+        return sessionActive&&info!=null&&(info.inputType&InputType.TYPE_MASK_CLASS)==InputType.TYPE_CLASS_TEXT
+            &&!privateEditor(info);
+    }
+    String voiceLabel(){return speech.finishing()?"處理中":speech.active()?"錄音中":"語音";}
+    private void voiceStatus(String message){hint=message;refresh();}
+    private void detachMic(){
+        if(remoteMic!=null){unregisterReceiver(remoteMic);remoteMic=null;}
+        voiceKey=-1;
+    }
+    void remoteVoiceDown(){
+        if(board==null||!isInputViewShown()||!voiceField()||confirming||speech.active())return;
+        stopMove();
+        beginVoice(KeyEvent.KEYCODE_F5);
+    }
+    boolean releaseVoiceKey(int key,boolean cancelled){
+        if(voiceKey!=key)return false;
+        voiceKey=-1;
+        if(cancelled)cancelVoice();else finishVoice();
+        return true;
+    }
+    void finishVoice(){speech.stop();}
+    void cancelVoice(){if(speech.active()){speech.cancel();voiceStatus("已取消語音輸入");}}
+    void beginVoice(){beginVoice(-1);}
+    private void beginVoice(int key){
+        if(!isInputViewShown()||!voiceField()||speech.active())return;
+        if(!code.isEmpty()){voiceStatus("請先選字或取消注音，再使用語音。");return;}
+        EditorInfo editor=getCurrentInputEditorInfo();
+        InputConnection target=getCurrentInputConnection();
+        if(target==null)return;
+        voiceKey=key;
+        speech.start(key==KeyEvent.KEYCODE_F5?remoteMic:null,this::voiceStatus,(text,notice)->{
+            if(!isInputViewShown()||!voiceField())return;
+            if(editor!=getCurrentInputEditorInfo()||target!=getCurrentInputConnection()||!code.isEmpty()){
+                voiceStatus("輸入位置已變更，未插入語音文字。");return;
+            }
+            boolean inserted=(!play||draft.length()+text.length()<=65536)&&emit(text);
+            if(inserted){board.leaveCandidates();clearCandidates();}
+            voiceStatus(inserted?notice:"無法插入語音文字，請重試。");
+        });
     }
     private String describeEditor(EditorInfo info){
         String pkg=info.packageName;
@@ -236,10 +282,11 @@ public class OrbitIME extends InputMethodService {
         phoneDescription=null;
     }
     @Override public void onStartInput(EditorInfo info,boolean restarting){
+        detachMic();speech.cancel();
         stopPhone();
         super.onStartInput(info,restarting);
     }
-    @Override public void onDestroy(){stopPhone();super.onDestroy();}
+    @Override public void onDestroy(){detachMic();speech.cancel();stopPhone();super.onDestroy();}
     @Override public void onStartInputView(EditorInfo info,boolean restarting){
         super.onStartInputView(info,restarting);
         readStyle();if(board!=null)board.requestLayout();
@@ -254,6 +301,7 @@ public class OrbitIME extends InputMethodService {
             zh=!symbols&&!secure&&variation!=32&&variation!=16&&getSharedPreferences("style",0).getBoolean("zh",true);
             if(board!=null)board.reset();
         }
+        if(remoteMic==null)remoteMic=DangbeiVoiceKey.listen(this);
         stopPhone();
         if(info.inputType!=InputType.TYPE_NULL&&getCurrentInputConnection()!=null){
             phoneTarget=getCurrentInputConnection();
@@ -269,7 +317,7 @@ public class OrbitIME extends InputMethodService {
                 phoneTarget!=getCurrentInputConnection()||phoneEditor!=getCurrentInputEditorInfo())
             return "OFF";
         if(phoneDescription==null||privateEditor(phoneEditor))return "BLOCKED";
-        if(confirming||board.expanded)return "BUSY";
+        if(confirming||board.expanded||speech.active())return "BUSY";
         if(request.equals("CHECK"))return "READY "+token+"\n"+phoneDescription;
         if(request.startsWith("EDIT ")){
             Wire.Edit edit=Wire.Edit.parse(token,request);
@@ -297,12 +345,27 @@ public class OrbitIME extends InputMethodService {
         return play?"DRAFT":"OK";
     }
     @Override public void onFinishInputView(boolean finishing){
-        stopPhone();
+        detachMic();stopPhone();
         sessionActive=false;clearSession();if(board!=null)board.reset();super.onFinishInputView(finishing);
     }
-    @Override public void onFinishInput(){stopPhone();sessionActive=false;clearSession();super.onFinishInput();}
+    @Override public void onFinishInput(){detachMic();stopPhone();sessionActive=false;clearSession();super.onFinishInput();}
     void refresh(){if(board!=null)board.update();Remote.changed();}
-    @Override public void onWindowShown(){super.onWindowShown();Remote.changed();}
+    @Override public void onWindowShown(){
+        super.onWindowShown();
+        if(remoteMic==null)remoteMic=DangbeiVoiceKey.listen(this);
+        Remote.changed();
+    }
+    @Override public void onWindowHidden(){
+        detachMic();
+        if(speech.active()){speech.cancel();hint="";refresh();}
+        super.onWindowHidden();
+    }
+    @Override public void onUpdateSelection(int oldStart,int oldEnd,int start,int end,int candidateStart,int candidateEnd){
+        super.onUpdateSelection(oldStart,oldEnd,start,end,candidateStart,candidateEnd);
+        if(speech.active()&&(oldStart!=start||oldEnd!=end)){
+            speech.cancel();voiceStatus("游標已移動，已取消語音輸入。");
+        }
+    }
     String action(){
         EditorInfo e=getCurrentInputEditorInfo();if(e==null)return "完成";
         switch(e.imeOptions&255){
@@ -332,6 +395,7 @@ public class OrbitIME extends InputMethodService {
     String holdLabel(){
         String key=board.key();
         if(board.expanded)return "收合";
+        if(key.equals("語音"))return voiceLabel();
         if(key.equals("⌫"))return "連刪";
         if(key.equals("空白")||key.equals("語言")||choices.length==0)return "切換語言";
         return "展開選字";
@@ -494,7 +558,9 @@ public class OrbitIME extends InputMethodService {
     }
     void tap(String k){
         if(k.isEmpty())return;
-        hint="";
+        // Accessibility click has no key-up event; allow tap again to stop.
+        if(board.row!=0&&k.equals("語音")){if(speech.active())finishVoice();else beginVoice();return;}
+        speech.cancel();hint="";
         if(board.row==0){
             if(k.equals("‹"))flip(-1);else if(k.equals("›"))flip(1);
             else select(page*pageSize+board.col-1);
@@ -524,7 +590,23 @@ public class OrbitIME extends InputMethodService {
     static boolean confirm(int k){return k==23||k==66||k==160||k==96||k==188;}
     @Override public boolean onKeyDown(int k,KeyEvent event){
         if(board==null||!isInputViewShown())return super.onKeyDown(k,event);
-        int n=event.getRepeatCount();hint="";
+        int n=event.getRepeatCount();
+        if(k==KeyEvent.KEYCODE_F5&&remoteMic!=null){
+            if(n==0)remoteVoiceDown();
+            return true;
+        }
+        if(k==voiceKey)return true;
+        if(confirm(k)&&!confirming&&!board.expanded&&board.key().equals("語音")){
+            if(n==0&&!speech.active()){stopMove();beginVoice(k);}
+            return true;
+        }
+        if(k==KeyEvent.KEYCODE_BACK&&speech.active()){
+            speech.cancel();releaseBack();held.put(k,true);backDeleted=true;
+            voiceStatus("已取消語音輸入");return true;
+        }
+        if(k==KeyEvent.KEYCODE_BACK&&backDeleted&&held.get(k))return true;
+        if(!confirm(k)&&(k<19||k>22)&&k!=KeyEvent.KEYCODE_BACK)speech.cancel();
+        if(!speech.active())hint="";
         if(confirm(k)){
             if(!confirming&&n==0){
                 stopMove();
@@ -561,6 +643,7 @@ public class OrbitIME extends InputMethodService {
         return super.onKeyLongPress(k,event);
     }
     @Override public boolean onKeyUp(int k,KeyEvent e){
+        if(releaseVoiceKey(k,e.isCanceled())||(k==KeyEvent.KEYCODE_F5&&remoteMic!=null))return true;
         if(!held.get(k))return super.onKeyUp(k,e);
         if(k==KeyEvent.KEYCODE_BACK){
             releaseBack();

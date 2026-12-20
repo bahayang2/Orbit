@@ -67,7 +67,7 @@ final class Board extends ViewGroup {
     private int letterStart(){return letterStart;}
     void reset(){
         detectLayout();expanded=false;savedRow=row=letterStart;savedCol=col=0;anchor=-1;
-        pressedRow=pressedCol=-1;
+        pressedRow=pressedCol=-1;voiceTouch=false;
     }
     void update(){if(getWidth()>0)layoutKeys();requestLayout();invalidate();}
     void toCandidates(){
@@ -202,9 +202,12 @@ final class Board extends ViewGroup {
                 }else addRow(left,right,y,step,letters(line));
             }
             String select=ime.zh&&!ime.symbols?(ime.canReselect()?"重選":"選字"):"@";
-            addRow(left,right,letterTop+4*step,step,new String[]{ime.symbols?"返回":"符號","語言",
-                    ime.zh&&!ime.symbols?"，":",","空白",ime.zh&&!ime.symbols?"。":".",select,"送出"},
-                    1.15f,1.05f,.85f,3.1f,.85f,.95f,1.25f);
+            String[] bottom={ime.symbols?"返回":"符號","語言",ime.zh&&!ime.symbols?"，":",","空白",
+                    ime.zh&&!ime.symbols?"。":".",select,"送出"};
+            if(ime.voiceField()){
+                bottom=Arrays.copyOf(bottom,8);bottom[6]="語音";bottom[7]="送出";
+                addRow(left,right,letterTop+4*step,step,bottom,1.15f,1.05f,.85f,2.2f,.85f,.95f,1.25f,1.25f);
+            }else addRow(left,right,letterTop+4*step,step,bottom,1.15f,1.05f,.85f,3.1f,.85f,.95f,1.25f);
         }else{
             step=h/(ime.play?6.92f:6.30f);top=h-step*5.23f;
             int n=Math.min(ime.pageSize,ime.choices.length-ime.page*ime.pageSize);
@@ -236,7 +239,8 @@ final class Board extends ViewGroup {
             addRow(left,mainEnd,top+step*4,step,new String[]{ime.symbols?"返回":"符號","語言",
                     ime.zh&&!ime.symbols?"，":",","←","空白","→",ime.zh&&!ime.symbols?(ime.canReselect()?"重選":"選字"):"@",
                     ime.zh&&!ime.symbols?"。":"."},1.18f,1.32f,.78f,.83f,3.58f,.83f,1,.75f);
-            appendPad(top+step*4,new String[]{"送出"});
+            appendPad(top+step*4,ime.voiceField()&&!DangbeiVoiceKey.isMax1()
+                    ?new String[]{"語音","送出"}:new String[]{"送出"});
         }
         if(row<0||row>=rows.size()){row=letterStart;col=0;}
         if(savedRow<1||savedRow>=rows.size()){savedRow=letterStart;savedCol=0;}
@@ -377,7 +381,7 @@ final class Board extends ViewGroup {
             if(ime.play){
                 int a=Math.max(0,ime.cursor-28),b=Math.min(ime.draft.length(),ime.cursor+12);
                 String preview=ime.draft.isEmpty()?"輸入完成後，選「搜尋」送出":ime.draft.substring(a,ime.cursor)+"│"+ime.draft.substring(ime.cursor,b);
-                text(c,preview,mid,bar,step*.31f,(right-left)*.96f,accent,true);
+                text(c,ime.hint.isEmpty()?preview:ime.hint,mid,bar,step*.31f,(right-left)*.96f,accent,true);
             }else if(ime.choices.length==0){
                 String help=ime.hint.isEmpty()?(ime.secure?"密碼欄位 · 已停用建議":ime.symbols?"符號與數字":ime.zh?"中文 · 大千注音":"English · QWERTY"):ime.hint;
                 text(c,help,mid,headerHeight+candidateHeight*.5f,step*.38f,(right-left)*.94f,sub,true);
@@ -393,7 +397,12 @@ final class Board extends ViewGroup {
                 text(c,preview,mid,step*.39f,step*.39f,mid*1.8f,accent,true);
             }
             if(ime.choices.length==0){
-                String help=ime.hint.isEmpty()?(ime.secure?"密碼欄位  ·  已停用建議":ime.symbols?"符號與數字":ime.zh?"繁體中文  ·  大千注音":"English  ·  QWERTY"):ime.hint;
+                String help=ime.hint;
+                if(help.isEmpty()){
+                    if(ime.secure)help="密碼欄位  ·  已停用建議";
+                    else if(DangbeiVoiceKey.isMax1()&&ime.voiceField())help="按住遙控器麥克風鍵說話";
+                    else help=ime.symbols?"符號與數字":ime.zh?"繁體中文  ·  大千注音":"English  ·  QWERTY";
+                }
                 text(c,help,mid,head,step*.365f,mid*.94f,sub,true);
                 text(c,"長按返回  刪除",left+step*1.28f,head,step*.30f,step*2.56f,sub,false);
                 text(c,"長按 OK  "+ime.holdLabel(),right-step*1.54f,head,step*.30f,step*3.12f,sub,false);
@@ -456,6 +465,8 @@ final class Board extends ViewGroup {
             else if(v.equals("空白")){
                 String s=!ime.code.isEmpty()&&ime.choices.length>0?"選取  "+ime.choices[ime.page*ime.pageSize]:ime.symbols?"空白":ime.zh?"中文（台灣）":"English";
                 text(c,s,x,y,step*(phone?.35f:.34f),max,sel?fg:mute,true);
+            }else if(v.equals("語音")){
+                text(c,ime.voiceLabel(),x,y,step*.39f,max,sel?fg:accent,true);
             }else if(action){
                 String s=ime.action();
                 if(s.equals("搜尋")&&!phone)icon(c,s,x-max*.245f,y,step*.405f,fg);
@@ -484,7 +495,7 @@ final class Board extends ViewGroup {
     }
     private int gridDown=-1;
     private float startX,startY;
-    private boolean swiping;
+    private boolean swiping,voiceTouch;
     private int gridHit(float x,float y){
         x=(x-left)*6/(right-left);y/=getHeight()/5.4f;
         if(x<0||x>=6||y<0||y>=5.2f)return -1;
@@ -545,6 +556,7 @@ final class Board extends ViewGroup {
                     case "⌫":name="退格";break;
                     case "⇧":name=ime.caps?"解除大寫鎖定":ime.shift?"鎖定大寫":"大寫";break;
                     case "語言":name=ime.zh?"切換英文":"切換注音";break;
+                    case "語音":name=ime.voiceLabel().equals("語音")?"開始語音輸入":ime.voiceLabel();break;
                     case "送出":name=ime.action();break;
                     case "空白":if(!ime.code.isEmpty()&&ime.choices.length>0)name="選取"+ime.choices[ime.page*ime.pageSize];break;
                 }
@@ -561,6 +573,14 @@ final class Board extends ViewGroup {
     }
     @Override public boolean onTouchEvent(MotionEvent e){
         int action=e.getActionMasked();float x=e.getX(),y=e.getY();
+        if(voiceTouch){
+            if(action==MotionEvent.ACTION_CANCEL||action==MotionEvent.ACTION_POINTER_DOWN||!near(x,y)){
+                voiceTouch=false;pressedRow=pressedCol=-1;ime.cancelVoice();
+            }else if(action==MotionEvent.ACTION_UP){
+                voiceTouch=false;pressedRow=pressedCol=-1;ime.finishVoice();
+            }
+            invalidate();return true;
+        }
         if(action==MotionEvent.ACTION_CANCEL||action==MotionEvent.ACTION_POINTER_DOWN){
             gridDown=pressedRow=pressedCol=-1;swiping=false;invalidate();return true;
         }
@@ -583,6 +603,7 @@ final class Board extends ViewGroup {
                 pressedRow=hitRow;pressedCol=hitCol;
                 swiping=phone&&hitRow==0&&ime.pages()>1;startX=x;startY=y;
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                if(hitRow>0&&v.equals("語音")){voiceTouch=true;ime.beginVoice();}
             }
         }else if(action==MotionEvent.ACTION_MOVE||action==MotionEvent.ACTION_UP){
             if(Math.abs(y-startY)>step*.7f)swiping=false;

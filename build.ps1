@@ -10,7 +10,7 @@ if($version -notmatch '^[0-9][0-9A-Za-z._+-]*$'){throw 'Invalid android:versionN
 $base="OrbitTV-$version"
 New-Item -ItemType Directory -Force build/classes | Out-Null
 $qr='mobile-app/libs/core-3.5.4.jar'
-$src=@((Get-ChildItem src -Filter *.java).FullName) + 'mobile-app/src/Wire.java' + 'mobile-app/src/Invite.java' + 'mobile-app/src/PairStore.java' + 'mobile-app/src/Discovery.java'
+$src=@((Get-ChildItem src -Filter *.java).FullName) + 'mobile-app/src/Wire.java' + 'mobile-app/src/Invite.java' + 'mobile-app/src/PairStore.java' + 'mobile-app/src/Discovery.java' + 'mobile-app/src/SpeechInput.java' + 'mobile-app/src/VoiceProfile.java' + 'mobile-app/src/VoiceApi.java' + 'mobile-app/src/VoiceSetup.java'
 javac -encoding UTF-8 --release 8 -classpath "$jar;$qr" -d build/classes $src
 $a=(Get-ChildItem build/classes -Recurse -Filter *.class).FullName
 java -cp "$tools/lib/d8.jar" com.android.tools.r8.D8 --min-api 26 --lib $jar --output build $a $qr

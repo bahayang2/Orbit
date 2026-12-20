@@ -7,3 +7,4 @@
 *.idsig
 __pycache__/
 local.properties
+*.orbit-voice.json

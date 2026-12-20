@@ -31,13 +31,14 @@ public final class PairStore {
     }
     private static File localFile(Context c){return new File(c.getNoBackupFilesDir(),ALIAS);}
     private static SharedPreferences prefs(Context c){return c.getSharedPreferences(ALIAS,0);}
-    private static SecretKey key(boolean create)throws GeneralSecurityException,IOException{
+    private static SecretKey key(boolean create)throws GeneralSecurityException,IOException{return key(ALIAS,create);}
+    private static synchronized SecretKey key(String alias,boolean create)throws GeneralSecurityException,IOException{
         KeyStore store=KeyStore.getInstance("AndroidKeyStore");
         store.load(null);
-        SecretKey key=(SecretKey)store.getKey(ALIAS,null);
+        SecretKey key=(SecretKey)store.getKey(alias,null);
         if(key!=null||!create)return key;
         KeyGenerator gen=KeyGenerator.getInstance("AES","AndroidKeyStore");
-        gen.init(new KeyGenParameterSpec.Builder(ALIAS,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT)
+        gen.init(new KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
         return gen.generateKey();
@@ -84,10 +85,19 @@ public final class PairStore {
         SecretKey wrapping=local
             ?new SecretKeySpec(Files.readAllBytes(localFile(c).toPath()),"AES")
             :key(false);
-        byte[] blob=Base64.decode(local?value.substring(LOCAL.length()):value,Base64.NO_WRAP);
+        return decrypt(local?value.substring(LOCAL.length()):value,wrapping);
+    }
+    private static String decrypt(String value,SecretKey wrapping)throws GeneralSecurityException{
+        byte[] blob=Base64.decode(value,Base64.NO_WRAP);
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.DECRYPT_MODE,wrapping,new GCMParameterSpec(128,blob,0,12));
         return new String(cipher.doFinal(blob,12,blob.length-12),UTF_8);
+    }
+    static String sealVoice(String value)throws GeneralSecurityException,IOException{
+        return encrypt(value,key("orbit.voice.v1",true));
+    }
+    static String openVoice(String value)throws GeneralSecurityException,IOException{
+        return decrypt(value,key("orbit.voice.v1",false));
     }
     public static boolean save(Context c,String secret,String host){
         try{

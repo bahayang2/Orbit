@@ -1,0 +1,71 @@
+package tw.local.orbitphone;
+
+import android.content.Context;
+import java.io.IOException;
+import java.net.URI;
+import java.security.GeneralSecurityException;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+final class VoiceProfile {
+    static final int MAX_BYTES=256*1024;
+    private static final String STORE="orbit.voice.v1";
+    final URI stt,llm;
+    final String sttModel,llmModel,language,prompt;
+    final int seconds;
+
+    VoiceProfile(String source)throws JSONException {
+        JSONObject obj=new JSONObject(source);
+        if(obj.getInt("version")!=1||obj.length()!=8)throw new JSONException("不支援的語音設定格式");
+        stt=endpoint(obj,"stt_url","/audio/transcriptions");
+        llm=endpoint(obj,"llm_url","/chat/completions");
+        sttModel=bounded(obj,"stt_model",256);
+        llmModel=bounded(obj,"llm_model",256);
+        if(!sttModel.matches("[A-Za-z0-9._:/@+-]+")||!llmModel.matches("[A-Za-z0-9._:/@+-]+"))
+            throw new JSONException("模型名稱格式不符");
+        language=obj.getString("language");
+        if(!language.isEmpty()&&!language.matches("[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?"))throw new JSONException("語言格式不符");
+        prompt=bounded(obj,"system_prompt",MAX_BYTES);
+        seconds=obj.getInt("max_seconds");
+        if(seconds<1||seconds>600)throw new JSONException("錄音秒數超出範圍");
+    }
+    private static String bounded(JSONObject obj,String key,int max)throws JSONException {
+        Object value=obj.get(key);
+        if(!(value instanceof String))throw new JSONException("設定格式不符");
+        String text=(String)value;
+        if(text.trim().isEmpty()||text.length()>max||text.indexOf('\0')>=0)throw new JSONException("設定欄位超出範圍");
+        return text;
+    }
+    private static URI endpoint(JSONObject obj,String key,String suffix)throws JSONException {
+        URI uri;
+        try{uri=URI.create(bounded(obj,key,2048));}
+        catch(IllegalArgumentException bad){throw new JSONException("模型端點不是有效網址");}
+        if(!"https".equalsIgnoreCase(uri.getScheme())||uri.getHost()==null||uri.getRawUserInfo()!=null||
+                uri.getRawQuery()!=null||uri.getRawFragment()!=null||uri.getPort()>65535||
+                !uri.getPath().endsWith(suffix)||uri.getPath().contains("/../")||uri.getPath().contains("/./"))
+            throw new JSONException("只接受有效的 HTTPS 模型端點");
+        return uri;
+    }
+    private static String token(String key)throws JSONException {
+        if(!key.matches("[\\x21-\\x7e]{1,2048}"))throw new JSONException("請輸入有效的模型存取憑證");
+        return key;
+    }
+    static final class Access {
+        final VoiceProfile profile;
+        final String sttKey,llmKey;
+        Access(JSONObject stored)throws JSONException {
+            profile=new VoiceProfile(stored.getString("profile"));
+            sttKey=token(stored.getString("stt_key"));llmKey=token(stored.getString("llm_key"));
+        }
+    }
+    static Access load(Context context)throws JSONException,GeneralSecurityException,IOException {
+        String sealed=context.getSharedPreferences(STORE,0).getString("profile",null);
+        return sealed==null?null:new Access(new JSONObject(PairStore.openVoice(sealed)));
+    }
+    static void save(Context context,String raw,String sttKey,String llmKey)throws JSONException,GeneralSecurityException,IOException {
+        JSONObject value=new JSONObject().put("profile",raw).put("stt_key",token(sttKey)).put("llm_key",token(llmKey));
+        new Access(value);
+        if(!context.getSharedPreferences(STORE,0).edit().putString("profile",PairStore.sealVoice(value.toString())).commit())
+            throw new IOException("profile save failed");
+    }
+}
