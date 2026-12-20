@@ -336,7 +336,10 @@ public class OrbitIME extends InputMethodService {
                 cursor-=english.length();emit(out);
             }else if(!play&&ic!=null&&english.equals(String.valueOf(ic.getTextBeforeCursor(english.length(),0)))){
                 ic.beginBatchEdit();
-                try{ic.deleteSurroundingText(english.length(),0);emit(out);}finally{ic.endBatchEdit();}
+                try{
+                    if(!ic.deleteSurroundingText(english.length(),0)){hint="無法替換，請重試";refresh();return;}
+                    emit(out);
+                }finally{ic.endBatchEdit();}
             }else emit(out.substring(english.length()));
         }else if(!commitChoice(word,board.expanded||board.row==0,tail))return;
         clearCandidates();
