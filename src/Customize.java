@@ -9,15 +9,36 @@ import android.widget.*;
 
 public class Customize extends Activity{
     static final int[] COLORS={0xff155ad4,0xff006b5e,0xff773ac0,0xffae4100};
-    static final String[] KEYS={"height","font","focus","gap","dark","dynamic","learn"};
-    static final String[] LABEL={"鍵盤高度","字體大小","焦點顏色","按鍵間距","深色模式","略過無效注音","記住常選字詞"};
+    static final String[] KEYS={"height","font","focus","gap","dark","dynamic","learn","compact","contrast"};
+    static final String[] LABEL={"鍵盤高度","字體大小","焦點顏色","按鍵間距","深色模式","略過無效注音","記住常選字詞","手機直向數字","高對比"};
     static final String[][] VALUES={{"精簡","標準","舒適","加高"},{"小","標準","大","特大"},
-            {"藍色","青綠","紫色","橙色"},{"窄","標準","寬","特寬"},{"關","開"},{"關","開"},{"關","開"}};
-    final Button[] buttons=new Button[8];
+            {"藍色","青綠","紫色","橙色"},{"窄","標準","寬","特寬"},{"關","開"},{"關","開"},{"關","開"},{"九宮格","單列"},{"關","開"}};
+    final Button[] buttons=new Button[KEYS.length+2];
     SharedPreferences prefs;
+    private LinearLayout preview;
+    private void preview(){
+        preview.removeAllViews();
+        boolean dark=value(4)==1,contrast=value(8)==1;
+        preview.setBackgroundColor(dark?0xff171c26:0xffe8eef7);
+        String[] lines=value(7)==1?new String[]{"1234567890","ㄅㄉˇˋㄓˊ","ㄆㄊㄍㄐㄔㄗ"}:new String[]{"ㄅㄉˇˋㄓˊ","ㄆㄊㄍㄐㄔㄗ","ㄇㄋㄎㄑㄕㄘ"};
+        for(String line:lines){
+            LinearLayout row=new LinearLayout(this);preview.addView(row,-1,dp(34+value(0)*6));
+            for(char ch:line.toCharArray()){
+                boolean focus=ch=='ㄓ';
+                TextView key=new TextView(this);key.setGravity(Gravity.CENTER);key.setText(String.valueOf(ch));key.setTextSize(15+value(1)*2);
+                key.setTextColor(focus?Color.WHITE:dark?(contrast?Color.WHITE:0xffedf3ff):(contrast?Color.BLACK:0xff192534));
+                GradientDrawable bg=new GradientDrawable();bg.setCornerRadius(dp(6));
+                bg.setColor(focus?COLORS[value(2)]:dark?0xff293342:Color.WHITE);
+                if(focus)bg.setStroke(dp(2),dark?Color.WHITE:0xff10274d);
+                key.setBackground(bg);
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);
+                int gap=dp(1+value(3));lp.setMargins(gap,gap,gap,gap);row.addView(key,lp);
+            }
+        }
+    }
     int dp(int v){return Math.round(v*getResources().getDisplayMetrics().density);}
     int value(int i){
-        if(i>=4)return prefs.getBoolean(KEYS[i],i!=4)?1:0;
+        if(i>=4)return prefs.getBoolean(KEYS[i],i==5||i==6)?1:0;
         return Math.max(0,Math.min(VALUES[i].length-1,prefs.getInt(KEYS[i],i==2?0:1)));
     }
     void decorate(int i){
@@ -25,11 +46,17 @@ public class Customize extends Activity{
         GradientDrawable shape=new GradientDrawable();shape.setCornerRadius(dp(12));
         shape.setColor(b.hasFocus()?COLORS[value(2)]:0xff25344c);
         b.setBackground(shape);b.setTextColor(Color.WHITE);
-        if(i!=7)b.setContentDescription(LABEL[i]+"，"+VALUES[i][value(i)]);
-        b.setText(i==7?"清除學習紀錄":LABEL[i]+"      ‹    "+VALUES[i][value(i)]+"    ›");
+        if(i>=KEYS.length){b.setText(i==KEYS.length?"恢復預設外觀":"清除學習紀錄");return;}
+        b.setContentDescription(LABEL[i]+"，"+VALUES[i][value(i)]);
+        b.setText(LABEL[i]+"   ‹  "+VALUES[i][value(i)]+"  ›");
     }
     void step(int i,int delta){
-        if(i==7){
+        if(i==KEYS.length){
+            SharedPreferences.Editor edit=prefs.edit();
+            for(int j:new int[]{0,1,2,3,4,7,8})edit.remove(KEYS[j]);
+            edit.apply();for(int j=0;j<buttons.length;j++)decorate(j);preview();return;
+        }
+        if(i>KEYS.length){
             new AlertDialog.Builder(this).setTitle("清除本機選字次數？")
                     .setNegativeButton("取消",null).setPositiveButton("清除",(d,k)->{
                         getSharedPreferences("counts",0).edit().clear().apply();
@@ -40,16 +67,25 @@ public class Customize extends Activity{
         int n=VALUES[i].length,index=(value(i)+delta+n)%n;
         if(i>=4)prefs.edit().putBoolean(KEYS[i],index==1).apply();
         else prefs.edit().putInt(KEYS[i],index).apply();
-        decorate(i);
+        decorate(i);preview();
     }
     public void onCreate(Bundle b){
         super.onCreate(b);prefs=getSharedPreferences("style",0);
         ScrollView scroller=new ScrollView(this);scroller.setBackgroundColor(0xff111a2c);
         LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
-        int side=dp(getResources().getConfiguration().screenWidthDp<600?16:64);
+        int side=dp(getResources().getConfiguration().screenWidthDp<600?16:24);
         box.setPadding(side,dp(24),side,dp(24));scroller.addView(box);
         TextView title=new TextView(this);title.setText("星環注音   /   鍵盤設定");title.setTextColor(Color.WHITE);title.setTextSize(26);box.addView(title);
-        for(int i=0;i<8;i++){
+        boolean wide=getResources().getConfiguration().screenWidthDp>=700;
+        LinearLayout screen=new LinearLayout(this);screen.setOrientation(wide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+        screen.setBackgroundColor(0xff111a2c);screen.setGravity(Gravity.CENTER);
+        preview=new LinearLayout(this);preview.setOrientation(LinearLayout.VERTICAL);
+        preview.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        preview.setPadding(dp(6),dp(4),dp(6),dp(4));preview();
+        if(!wide)screen.addView(preview,-1,-2);
+        screen.addView(scroller,new LinearLayout.LayoutParams(wide?0:-1,wide?-1:0,1));
+        if(wide)screen.addView(preview,new LinearLayout.LayoutParams(0,-2,1));
+        for(int i=0;i<buttons.length;i++){
             final int id=i;
             Button x=buttons[i]=new Button(this);x.setTextSize(18);x.setFocusable(true);
             x.setMinimumHeight(dp(56));
@@ -58,7 +94,7 @@ public class Customize extends Activity{
             x.setOnClickListener(v->step(id,1));
             x.setOnFocusChangeListener((v,f)->decorate(id));
             x.setOnKeyListener((v,k,e)->{
-                if(id==7||(k!=21&&k!=22))return false;
+                if(id>=KEYS.length||(k!=21&&k!=22))return false;
                 if(e.getAction()==0&&e.getRepeatCount()==0)step(id,k==21?-1:1);
                 return true;
             });
@@ -66,6 +102,6 @@ public class Customize extends Activity{
         }
         TextView t=new TextView(this);t.setTextSize(15);t.setTextColor(0xffb8cbe7);t.setPadding(0,dp(14),0,0);
         t.setText("點選項目或使用左右鍵調整，按返回鍵離開。設定會在下次開啟鍵盤時套用。\n選字次數只存於本機，不記錄完整輸入內容。");
-        box.addView(t);setContentView(scroller);buttons[0].requestFocus();
+        box.addView(t);setContentView(screen);buttons[0].requestFocus();
     }
 }

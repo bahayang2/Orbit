@@ -6,7 +6,7 @@ import android.graphics.*;
 import android.view.*;
 import java.util.*;
 
-final class Board extends View {
+final class Board extends ViewGroup {
     private final OrbitIME ime;
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.SUBPIXEL_TEXT_FLAG);
     final ArrayList<ArrayList<Key>> rows=new ArrayList<>();
@@ -32,7 +32,7 @@ final class Board extends View {
     int row=1,col=0;
     private float anchor=-1, step, left, right, top, padStart;
     private float headerHeight, candidateHeight;
-    private boolean phone, phonePortrait, focusVisible=true;
+    private boolean phone, fourRows, focusVisible=true;
     private int numberRows, letterStart=1, bottomRow=5;
     private int pressedRow=-1, pressedCol=-1, hitRow=-1, hitCol=-1;
     static final class Key {
@@ -44,8 +44,8 @@ final class Board extends View {
         super(service);ime=service;
         detectLayout();
         lastRow[0]=lastRow[1]=letterStart;savedRow=row=letterStart;
-        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
-        setContentDescription("星環注音鍵盤");
+        setWillNotDraw(false);
+        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
     private void detectLayout(){
         Configuration config=getResources().getConfiguration();
@@ -57,8 +57,8 @@ final class Board extends View {
         }
         boolean was=phone;
         phone=!television;
-        phonePortrait=phone&&config.orientation!=Configuration.ORIENTATION_LANDSCAPE;
-        numberRows=phone?(phonePortrait?4:1):0;
+        fourRows=phone&&!ime.compactDigits&&config.orientation!=Configuration.ORIENTATION_LANDSCAPE;
+        numberRows=phone?(fourRows?4:1):0;
         letterStart=1+numberRows;
         bottomRow=letterStart+4;
         if(was!=phone){focusVisible=!phone;pressedRow=pressedCol=-1;}
@@ -69,7 +69,7 @@ final class Board extends View {
         detectLayout();expanded=false;savedRow=row=letterStart;savedCol=col=0;anchor=-1;
         pressedRow=pressedCol=-1;
     }
-    void update(){if(getWidth()>0)layoutKeys();invalidate();}
+    void update(){if(getWidth()>0)layoutKeys();requestLayout();invalidate();}
     void toCandidates(){
         if(ime.choices.length==0)return;
         if(row!=0){savedRow=row;savedCol=col;}
@@ -77,9 +77,9 @@ final class Board extends View {
     }
     void openGrid(){
         if(ime.choices.length==0)return;
-        gridIndex=Math.min(ime.choices.length-1,ime.page*6+(row==0?Math.max(0,col-1):0));
+        gridIndex=Math.min(ime.choices.length-1,ime.page*ime.pageSize+(row==0?Math.max(0,col-1):0));
         if(row!=0){savedRow=row;savedCol=col;}
-        row=0;col=1;expanded=true;invalidate();Remote.changed();
+        row=0;col=1;expanded=true;requestLayout();invalidate();Remote.changed();
     }
     void closeGrid(){
         expanded=false;row=savedRow;col=savedCol;anchor=-1;update();Remote.changed();
@@ -88,7 +88,7 @@ final class Board extends View {
         int n=(ime.choices.length+GRID-1)/GRID;
         if(n<=0){closeGrid();return;}
         gridIndex=Math.min(ime.choices.length-1,((gridIndex/GRID+n+d)%n)*GRID+gridIndex%GRID);
-        invalidate();
+        requestLayout();invalidate();
     }
     private void gridMove(int k){
         int n=ime.choices.length;
@@ -96,7 +96,7 @@ final class Board extends View {
         if(k==21||k==22)gridIndex=(gridIndex+n+(k==21?-1:1))%n;
         else if(k==20)gridIndex=gridIndex+6<n?gridIndex+6:gridIndex%6;
         else gridIndex=gridIndex>=6?gridIndex-6:gridIndex+6*((n-1-gridIndex)/6);
-        invalidate();
+        requestLayout();invalidate();
     }
     void leaveCandidates(){
         expanded=false;
@@ -110,6 +110,7 @@ final class Board extends View {
         if(expanded){ime.select(gridIndex);return;}
         if(!rows.isEmpty()&&(row==0||!ime.blocked(key())))ime.tap(key());
     }
+    private boolean configPortrait(){return getResources().getConfiguration().orientation!=Configuration.ORIENTATION_LANDSCAPE;}
     @Override protected void onMeasure(int w,int h){
         detectLayout();
         int width=MeasureSpec.getSize(w);
@@ -119,9 +120,9 @@ final class Board extends View {
         int wanted;
         if(phone){
             float widthDp=width/dm.density, heightDp=screenHeight/dm.density;
-            float desiredDp=phonePortrait
-                    ?Math.min(heightDp*.60f,widthDp*1.30f)
-                    :Math.min(heightDp*.62f,widthDp*.36f);
+            float desiredDp=configPortrait()
+                    ?Math.min(heightDp*.66f,fourRows?Math.max(510,widthDp*1.30f):widthDp*1.06f)
+                    :Math.min(heightDp*.68f,widthDp*.36f);
             float wantedDp=Math.min(desiredDp*scale/.75f,heightDp*.72f);
             wanted=Math.round(wantedDp*dm.density);
         }else{
@@ -151,6 +152,14 @@ final class Board extends View {
         detectLayout();
         rows.clear();
         float w=getWidth(),h=getHeight();
+        int size=OrbitIME.COUNT;
+        if(phone){
+            int longest=1;
+            for(int i=0;i<Math.min(12,ime.choices.length);i++)longest=Math.max(longest,ime.choices[i].length());
+            float dp=w/getResources().getDisplayMetrics().density;
+            size=Math.max(2,Math.min(size,(int)((dp*.95f-96)/Math.max(48,Math.min(120,20*longest)))));
+        }
+        if(size!=ime.pageSize){ime.page=ime.page*ime.pageSize/size;ime.pageSize=size;}
         left=w*(phone?.025f:.035f);right=w-left;
         String[] digits={"123","456","789",".0-"};
         String[] lines=ime.symbols?new String[]{"@#$%&-+()","!/?:;~*=<>","_[]{}|^\\'\"","，。！？「」、《》"}:
@@ -158,21 +167,22 @@ final class Board extends View {
                 new String[]{"qwertyuiop","asdfghjkl","zxcvbnm","@.-_/:?!'"};
         boolean abc=!ime.zh&&!ime.symbols;
         if(phone){
-            step=h/(phonePortrait?9.86f:7.30f);
-            float digitStep=step*(phonePortrait?.89f:1f);
-            headerHeight=step*.48f;candidateHeight=step*.82f;top=headerHeight;padStart=right+1;
-            int n=Math.min(OrbitIME.COUNT,ime.choices.length-ime.page*OrbitIME.COUNT);
+            step=h/(fourRows?10.48f:7.48f);
+            float digitStep=fourRows?Math.min(step*.99f,Math.max(step*.89f,48*getResources().getDisplayMetrics().density)):step;
+            headerHeight=step*.48f;candidateHeight=h-5*step-numberRows*digitStep-headerHeight;top=headerHeight;padStart=right+1;
+            int n=Math.min(ime.pageSize,ime.choices.length-ime.page*ime.pageSize);
             if(n>0){
                 String[] a=new String[n+2];a[0]="‹";a[n+1]="›";
-                System.arraycopy(ime.choices,OrbitIME.COUNT*ime.page,a,1,n);
-                float[] weights=new float[n+2];Arrays.fill(weights,1f);weights[0]=weights[n+1]=.52f;
+                System.arraycopy(ime.choices,ime.pageSize*ime.page,a,1,n);
+                float[] weights=new float[n+2];Arrays.fill(weights,1f);float arrow=Math.min((right-left)*.18f,48*getResources().getDisplayMetrics().density);
+                weights[0]=weights[n+1]=arrow*n/(right-left-2*arrow);
                 addRow(left,right,headerHeight,candidateHeight,a,weights);
             }else{
                 rows.add(new ArrayList<>());
                 leaveCandidates();
             }
             float keysTop=headerHeight+candidateHeight;
-            if(phonePortrait){
+            if(fourRows){
                 for(int i=0;i<4;i++)addRow(left,right,keysTop+i*digitStep,digitStep,letters(digits[i]));
             }else{
                 addRow(left,right,keysTop,digitStep,letters("123456789.0-"));
@@ -197,10 +207,10 @@ final class Board extends View {
                     1.15f,1.05f,.85f,3.1f,.85f,.95f,1.25f);
         }else{
             step=h/(ime.play?6.92f:6.30f);top=h-step*5.23f;
-            int n=Math.min(OrbitIME.COUNT,ime.choices.length-ime.page*OrbitIME.COUNT);
+            int n=Math.min(ime.pageSize,ime.choices.length-ime.page*ime.pageSize);
             if(n>0){
                 String[] a=new String[n+2];a[0]="‹";a[n+1]="›";
-                System.arraycopy(ime.choices,OrbitIME.COUNT*ime.page,a,1,n);
+                System.arraycopy(ime.choices,ime.pageSize*ime.page,a,1,n);
                 float[] weights=new float[n+2];Arrays.fill(weights,1f);weights[0]=weights[n+1]=.52f;
                 addRow(left+w*.188f,right,top-step*.99f,step*.94f,a,weights);
             }else{
@@ -322,11 +332,24 @@ final class Board extends View {
         }
         paint.setStyle(Paint.Style.FILL);c.restore();
     }
+    private void ring(Canvas c,RectF b,float rad){
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setColor(color(0xff10274d,0xffe5f4ff));paint.setStrokeWidth(Math.max(2,step*.049f));
+        c.drawRoundRect(b,rad,rad,paint);
+        if(ime.pressed()){
+            float progress=Math.min(1,(android.os.SystemClock.uptimeMillis()-ime.pressStart)/430f);
+            paint.setColor(0xffffd36b);paint.setStrokeWidth(step*.075f);
+            c.drawLine(b.left+rad,b.bottom,b.left+rad+progress*(b.width()-2*rad),b.bottom,paint);
+            if(progress<1)postInvalidateOnAnimation();
+        }
+        paint.setStyle(Paint.Style.FILL);
+    }
     private void drawGrid(Canvas c,int ink,int mute){
         float u=getHeight()/5.4f, cell=(right-left)/6;
         int start=gridIndex/GRID*GRID;
-        String code=!ime.code.isEmpty()?ime.code:!ime.english.isEmpty()?ime.english:"聯想詞";
-        text(c,code,getWidth()*.5f,u*.61f,u*.48f,getWidth()*.58f,ink,true);
+        String code=ime.readingLabel();
+        text(c,code,getWidth()*.5f,u*.61f,u*.48f,getWidth()*.32f,ink,true);
+        text(c,"收合",left+cell*1.55f,u*.61f,u*.35f,cell*.9f,ink,true);
         text(c,"‹",left+cell*.18f,u*.61f,u*.65f,cell*.4f,mute,true);
         text(c,"›",right-cell*.18f,u*.61f,u*.65f,cell*.4f,mute,true);
         text(c,(start/GRID+1)+" / "+((ime.choices.length+GRID-1)/GRID),right-cell*.9f,u*.61f,u*.36f,cell,mute,false);
@@ -336,12 +359,14 @@ final class Board extends View {
             b.set(x,y,x+cell,y+u);b.inset(u*.055f,u*.055f);
             boolean active=gridIndex==start+i;
             box(c,b,active?ime.focusColor:color(0xffffffff,0xff293342),u*.15f);
+            if(active)ring(c,b,u*.15f);
             text(c,ime.choices[start+i],b.centerX(),b.centerY(),u*.54f,cell*.85f,active?Color.WHITE:ink,true);
         }
     }
     @Override protected void onDraw(Canvas c){
-        int ink=color(0xff192534,0xffedf3ff),mute=color(0xff475970,0xffbbcee4);
+        int ink=ime.contrast?color(Color.BLACK,Color.WHITE):color(0xff192534,0xffedf3ff),mute=color(0xff475970,0xffbbcee4);
         int sub=color(0xff34485f,0xffcfe0f8);
+        if(ime.contrast)mute=sub=ink;
         int accent=color(0xff154fc5,0xffa8c8ff);
         c.drawColor(color(0xffe8eef7,0xff171c26));
         if(rows.isEmpty())return;
@@ -354,10 +379,10 @@ final class Board extends View {
                 String preview=ime.draft.isEmpty()?"輸入完成後，選「搜尋」送出":ime.draft.substring(a,ime.cursor)+"│"+ime.draft.substring(ime.cursor,b);
                 text(c,preview,mid,bar,step*.31f,(right-left)*.96f,accent,true);
             }else if(ime.choices.length==0){
-                String help=ime.hint.isEmpty()?(ime.secure?"密碼欄位 · 已停用":ime.symbols?"符號與數字":ime.zh?"中文 · 大千注音":"English · QWERTY"):ime.hint;
+                String help=ime.hint.isEmpty()?(ime.secure?"密碼欄位 · 已停用建議":ime.symbols?"符號與數字":ime.zh?"中文 · 大千注音":"English · QWERTY"):ime.hint;
                 text(c,help,mid,headerHeight+candidateHeight*.5f,step*.38f,(right-left)*.94f,sub,true);
             }else{
-                String reading=!ime.hint.isEmpty()?ime.hint:!ime.code.isEmpty()?ime.code:!ime.english.isEmpty()?ime.english:"聯想詞";
+                String reading=ime.readingLabel();
                 text(c,reading,mid,bar,step*.36f,(right-left)*.72f,accent,true);
                 text(c,(ime.page+1)+"/"+ime.pages(),right-step*.42f,bar,step*.30f,step*1.4f,sub,false);
             }
@@ -371,12 +396,12 @@ final class Board extends View {
                 String help=ime.hint.isEmpty()?(ime.secure?"密碼欄位  ·  已停用建議":ime.symbols?"符號與數字":ime.zh?"繁體中文  ·  大千注音":"English  ·  QWERTY"):ime.hint;
                 text(c,help,mid,head,step*.365f,mid*.94f,sub,true);
                 text(c,"長按返回  刪除",left+step*1.28f,head,step*.30f,step*2.56f,sub,false);
-                text(c,"長按空白  切換語言",right-step*1.54f,head,step*.30f,step*3.12f,sub,false);
+                text(c,"長按 OK  "+ime.holdLabel(),right-step*1.54f,head,step*.30f,step*3.12f,sub,false);
             }else{
-                String reading=!ime.hint.isEmpty()?ime.hint:!ime.code.isEmpty()?ime.code:!ime.english.isEmpty()?ime.english:"聯想詞";
+                String reading=ime.readingLabel();
                 float w=getWidth()*.18f;
                 text(c,reading,left+w/2,head-step*.133f,step*.40f,w*.95f,accent,true);
-                text(c,(row==0?"OK 確認":"長按 OK 展開")+"   "+(ime.page+1)+"/"+ime.pages(),left+w/2,head+step*.237f,step*.27f,w*.92f,sub,false);
+                text(c,(row==0?"OK 選取 · 頻道翻頁":"長按 OK "+ime.holdLabel())+"   "+(ime.page+1)+"/"+ime.pages(),left+w/2,head+step*.237f,step*.31f,w*.96f,sub,false);
             }
         }
         RectF b=new RectF(),shadow=new RectF();
@@ -401,17 +426,25 @@ final class Board extends View {
                     c.drawRoundRect(b,rad,rad,paint);
                 }
             }else if(sel){
-                b.inset(-step*.025f,-step*.018f);
+                b.inset(-Math.min(gap*.6f,step*.033f),-Math.min(gap*.6f,step*.033f));
                 box(c,b,ime.pressed()?0xff143e99:ime.focusColor,rad);
             }else if(r>0){
                 shadow.set(b);shadow.offset(0,step*.032f);
                 box(c,shadow,color(0xffbac6d6,0xff0e1319),rad);
                 box(c,b,action?color(0xffb6d4ff,0xff31568c):quietDigit?color(0xffe1ecff,0xff2e4058):digit?color(0xffd5e6ff,0xff304562):fn?color(0xffd5e1f2,0xff37455b):color(0xffffffff,0xff293342),rad);
+            }else if(i==1){
+                box(c,b,color(0xffcce2ff,0xff243f62),step*.18f);
             }else if(phone&&!arrow){
                 box(c,b,color(0xfff9fbff,0xff202a36),step*.24f);
             }
+            if(sel)ring(c,b,rad);
+            else if(ime.contrast&&r>0&&!blocked){
+                paint.setStyle(Paint.Style.STROKE);paint.setColor(ink);paint.setStrokeWidth(Math.max(1,step*.022f));
+                c.drawRoundRect(b,rad,rad,paint);paint.setStyle(Paint.Style.FILL);
+            }
+            if(!sel&&!blocked&&ime.dynamic&&r>0&&!ime.code.isEmpty()&&v.length()==1&&(Words.phoneme(v.charAt(0))||Words.tone(v.charAt(0))))fg=ime.contrast?ink:accent;
             float max=b.width()*.9f;
-            if(r==0&&ime.pages()==1&&arrow&&!sel)continue;
+            if(r==0&&ime.pages()==1&&arrow)continue;
             if(v.equals("語言")){
                 if(phone)text(c,ime.zh?"ABC":"注音",x,y,step*.36f,max,fg,true);
                 else{
@@ -421,7 +454,7 @@ final class Board extends View {
             }else if("ˊˇˋ˙".contains(v)||v.equals("⌫")||v.equals("⇧")||v.equals("←")||v.equals("→")||arrow)
                 icon(c,v,x,y,step*.49f,fg);
             else if(v.equals("空白")){
-                String s=!ime.code.isEmpty()&&ime.choices.length>0?"選取  "+ime.choices[ime.page*OrbitIME.COUNT]:ime.symbols?"空白":ime.zh?"中文（台灣）":"English";
+                String s=!ime.code.isEmpty()&&ime.choices.length>0?"選取  "+ime.choices[ime.page*ime.pageSize]:ime.symbols?"空白":ime.zh?"中文（台灣）":"English";
                 text(c,s,x,y,step*(phone?.35f:.34f),max,sel?fg:mute,true);
             }else if(action){
                 String s=ime.action();
@@ -433,6 +466,15 @@ final class Board extends View {
                 text(c,v,x,y,step*size,max,fg,sel||r==0||(digit&&!phone));
             }
         }
+        if(phone&&!ime.secure&&pressedRow>=letterStart&&pressedRow<bottomRow&&pressedCol<rows.get(pressedRow).size()){
+            Key k=rows.get(pressedRow).get(pressedCol);
+            if(k.value.length()==1&&!"⇧⌫".contains(k.value)){
+                float x=Math.max(step*.6f,Math.min(getWidth()-step*.6f,k.box.centerX()));
+                float y=k.box.top-step*.62f;
+                b.set(x-step*.56f,y-step*.56f,x+step*.56f,y+step*.56f);
+                box(c,b,ime.focusColor,step*.2f);text(c,k.value,x,y,step*.74f,step,Color.WHITE,true);
+            }
+        }
     }
     private boolean locate(float x,float y){
         hitRow=hitCol=-1;
@@ -440,49 +482,118 @@ final class Board extends View {
             if(rows.get(r).get(i).box.contains(x,y)){hitRow=r;hitCol=i;return true;}
         return false;
     }
+    private int gridDown=-1;
+    private float startX,startY;
+    private boolean swiping;
+    private int gridHit(float x,float y){
+        x=(x-left)*6/(right-left);y/=getHeight()/5.4f;
+        if(x<0||x>=6||y<0||y>=5.2f)return -1;
+        if(y<1.2f)return x<1?GRID:x>=5?GRID+1:GRID+2;
+        return (int)(y-1.2f)*6+(int)x;
+    }
+    private void gridTap(int id){
+        if(id==GRID)turnGrid(-1);
+        else if(id==GRID+1)turnGrid(1);
+        else if(id==GRID+2)closeGrid();
+        else if(id>=0)ime.select(gridIndex/GRID*GRID+id);
+    }
+    private void tapKey(int r,int i){
+        String v=rows.get(r).get(i).value;
+        if(r>0&&ime.blocked(v))return;
+        if(r==0&&row!=0){savedRow=row;savedCol=col;}
+        if(r==bottomRow)rememberFocus();
+        focusVisible=false;row=r;col=i;anchor=-1;activate();
+    }
+    // Keep native accessibility targets aligned with the canvas, not a second touch handler.
+    @Override public boolean onInterceptTouchEvent(MotionEvent e){return true;}
+    private int targets;
+    private void target(String name,RectF rect,Runnable action){
+        android.widget.Button button=(android.widget.Button)getChildAt(targets++);
+        if(button==null){
+            button=new android.widget.Button(getContext());button.setBackground(null);
+            button.setFocusable(false);button.setStateListAnimator(null);
+            addViewInLayout(button,-1,new LayoutParams(0,0),true);
+        }
+        button.setContentDescription(name);
+        button.setOnClickListener(v->action.run());
+        button.measure(MeasureSpec.makeMeasureSpec(Math.round(rect.width()),MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(Math.round(rect.height()),MeasureSpec.EXACTLY));
+        button.layout(Math.round(rect.left),Math.round(rect.top),Math.round(rect.right),Math.round(rect.bottom));
+    }
+    @Override protected void onLayout(boolean changed,int l,int t,int r,int b){
+        targets=0;
+        android.view.accessibility.AccessibilityManager manager=getContext().getSystemService(android.view.accessibility.AccessibilityManager.class);
+        if(manager!=null&&manager.isEnabled()){
+            if(expanded){
+                float u=getHeight()/5.4f,w=(right-left)/6;
+                target("上一頁",new RectF(left,0,left+w,u*1.2f),()->turnGrid(-1));
+                target("收合",new RectF(left+w,0,right-w,u*1.2f),this::closeGrid);
+                target("下一頁",new RectF(right-w,0,right,u*1.2f),()->turnGrid(1));
+                for(int i=0;i<GRID&&gridIndex/GRID*GRID+i<ime.choices.length;i++){
+                    int index=gridIndex/GRID*GRID+i;
+                    float x=left+w*(i%6),y=u*(1.2f+i/6);
+                    target(ime.choices[index],new RectF(x,y,x+w,y+u),()->ime.select(index));
+                }
+            }else for(int j=0;j<rows.size();j++)for(int k=0;k<rows.get(j).size();k++){
+                int line=j,index=k;
+                Key key=rows.get(j).get(k);String name=key.value;
+                if(j>0&&ime.blocked(name))continue;
+                if(j==0&&(k==0||k==rows.get(j).size()-1)){
+                    if(ime.pages()==1)continue;
+                    name=k==0?"上一頁":"下一頁";
+                }else if(j>0)switch(name){
+                    case "⌫":name="退格";break;
+                    case "⇧":name=ime.caps?"解除大寫鎖定":ime.shift?"鎖定大寫":"大寫";break;
+                    case "語言":name=ime.zh?"切換英文":"切換注音";break;
+                    case "送出":name=ime.action();break;
+                    case "空白":if(!ime.code.isEmpty()&&ime.choices.length>0)name="選取"+ime.choices[ime.page*ime.pageSize];break;
+                }
+                target(name,key.box,()->tapKey(line,index));
+            }
+        }
+        if(getChildCount()>targets)removeViewsInLayout(targets,getChildCount()-targets);
+    }
+    private boolean near(float x,float y){
+        if(pressedRow<0||pressedRow>=rows.size()||pressedCol>=rows.get(pressedRow).size())return false;
+        RectF b=rows.get(pressedRow).get(pressedCol).box;
+        float d=Math.min(b.width(),b.height())*.10f;
+        return x>=b.left-d&&x<b.right+d&&y>=b.top-d&&y<b.bottom+d;
+    }
     @Override public boolean onTouchEvent(MotionEvent e){
-        int action=e.getActionMasked();
+        int action=e.getActionMasked();float x=e.getX(),y=e.getY();
+        if(action==MotionEvent.ACTION_CANCEL||action==MotionEvent.ACTION_POINTER_DOWN){
+            gridDown=pressedRow=pressedCol=-1;swiping=false;invalidate();return true;
+        }
         if(expanded&&ime.choices.length==0){closeGrid();return true;}
         if(expanded){
-            if(action==MotionEvent.ACTION_UP){
-                float y=e.getY()/(getHeight()/5.4f);
-                float x=(e.getX()-left)*6/(right-left);
-                if(y<1.2f){
-                    if(x<1)turnGrid(-1);else if(x>5)turnGrid(1);else closeGrid();
-                }else if(x>=0&&x<6&&y<5.2f)ime.select(gridIndex/GRID*GRID+(int)(y-1.2f)*6+(int)x);
-            }
+            int hit=gridHit(x,y);
+            if(action==MotionEvent.ACTION_DOWN)gridDown=hit;
+            else if(action==MotionEvent.ACTION_UP){
+                if(hit==gridDown)gridTap(hit);
+                gridDown=-1;
+            }else if(hit!=gridDown)gridDown=-1;
             return true;
         }
         if(action==MotionEvent.ACTION_DOWN){
-            pressedRow=pressedCol=-1;
-            if(locate(e.getX(),e.getY())){
+            pressedRow=pressedCol=-1;swiping=false;
+            if(locate(x,y)){
                 String v=rows.get(hitRow).get(hitCol).value;
-                if(hitRow>0&&ime.blocked(v)){invalidate();return true;}
+                if(hitRow>0&&ime.blocked(v))return true;
+                if(hitRow==0&&ime.pages()==1&&(v.equals("‹")||v.equals("›")))return true;
                 pressedRow=hitRow;pressedCol=hitCol;
+                swiping=phone&&hitRow==0&&ime.pages()>1;startX=x;startY=y;
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                invalidate();
             }
-            return true;
-        }
-        if(action==MotionEvent.ACTION_MOVE){
-            if(pressedRow>=0&&(!locate(e.getX(),e.getY())||hitRow!=pressedRow||hitCol!=pressedCol)){
-                pressedRow=pressedCol=-1;invalidate();
+        }else if(action==MotionEvent.ACTION_MOVE||action==MotionEvent.ACTION_UP){
+            if(Math.abs(y-startY)>step*.7f)swiping=false;
+            if(!near(x,y))pressedRow=pressedCol=-1;
+            if(action==MotionEvent.ACTION_UP){
+                int pr=pressedRow,pc=pressedCol;pressedRow=pressedCol=-1;
+                if(swiping&&Math.abs(x-startX)>step){focusVisible=false;ime.flip(x<startX?1:-1);}
+                else if(pr>=0)tapKey(pr,pc);
+                swiping=false;
             }
-            return true;
         }
-        if(action==MotionEvent.ACTION_UP){
-            int pr=pressedRow,pc=pressedCol;pressedRow=pressedCol=-1;
-            if(pr>=0&&locate(e.getX(),e.getY())&&hitRow==pr&&hitCol==pc){
-                String v=rows.get(hitRow).get(hitCol).value;
-                if(hitRow>0&&ime.blocked(v)){invalidate();return true;}
-                if(hitRow==0&&row!=0){savedRow=row;savedCol=col;}
-                if(hitRow==bottomRow)rememberFocus();
-                focusVisible=false;row=hitRow;col=hitCol;anchor=-1;activate();
-            }
-            invalidate();
-            return true;
-        }
-        if(action==MotionEvent.ACTION_CANCEL){pressedRow=pressedCol=-1;invalidate();}
-        return true;
+        invalidate();return true;
     }
 }

@@ -19,7 +19,7 @@ public final class Home extends Activity {
     private String address,secret,token,lastTarget,tvId;
     private java.util.List<PairStore.Pair> pairs=new java.util.ArrayList<>();
     private String destination="",destinationApp="";
-    private String draftApp;
+    private String draftApp,draftTv;
     private android.app.AlertDialog confirmation;
     private int generation,bytes;
     private boolean foreground,sending,joining;
@@ -75,6 +75,7 @@ public final class Home extends Activity {
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         ui.add(box,status,LG);
         notice=ui.line("",BODY,MUTED);
+        notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         ui.add(box,notice,SM);
         input=new LinearLayout(this);
         input.setOrientation(LinearLayout.VERTICAL);
@@ -114,30 +115,22 @@ public final class Home extends Activity {
         ui.add(box,scan,XL);
         forget=ui.button("解除配對",false,v->{
             if(tvId==null)return;
-            if(!PairStore.remove(this,tvId)){
-                notice.setText("解除配對失敗，請檢查儲存空間後重試。");
-                return;
-            }
-            disconnect();
-            draft.setText("");
-            pairs=PairStore.list(this);
-            tvId=pairs.isEmpty()?null:PairStore.active(this);
-            secret=address=null;
-            if(tvId!=null){
-                if(!activate(tvId))return;
-                status.setText("正在連接已配對的電視…");
-                notice.setText("請在電視開啟星環鍵盤。");
-                refresh();
-                checkTarget();
-            }else welcome("已解除此手機的配對");
+            String id=tvId;
+            android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this)
+                .setTitle("解除與「"+nameOf(id)+"」的配對？")
+                .setMessage(address+"\n下次連線需重新掃碼。"+(bytes>0?"未送出的草稿也會清除。":""))
+                .setNegativeButton("取消",null).setPositiveButton("解除配對",(d,k)->{
+                    if(id.equals(tvId)&&!sending&&!joining)removeCurrent();
+                }).show();
+            dialog.getButton(-2).requestFocus();
         });
         ui.add(box,forget,SM);
         draft.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int start,int count,int after){}
             public void onTextChanged(CharSequence s,int start,int before,int count){}
             public void afterTextChanged(Editable s){
-                if(s.length()==0)draftApp=null;
-                else if(draftApp==null)draftApp=token==null?"":destinationApp;
+                if(s.length()==0){draftApp=draftTv=null;}
+                else if(draftApp==null){draftApp=token==null?"":destinationApp;draftTv=tvId;}
                 bytes=s.toString().getBytes(StandardCharsets.UTF_8).length;
                 refresh();
             }
@@ -145,6 +138,24 @@ public final class Home extends Activity {
         welcome("連接你的電視");
         reload();
         setContentView(page);
+    }
+    private void removeCurrent(){
+        if(!PairStore.remove(this,tvId)){
+            notice.setText("解除配對失敗，請檢查儲存空間後重試。");
+            return;
+        }
+        disconnect();
+        draft.setText("");
+        pairs=PairStore.list(this);
+        tvId=pairs.isEmpty()?null:PairStore.active(this);
+        secret=address=null;
+        if(tvId!=null){
+            if(!activate(tvId))return;
+            status.setText("正在連接已配對的電視…");
+            notice.setText("請在電視開啟星環鍵盤。");
+            refresh();
+            checkTarget();
+        }else welcome("已解除此手機的配對");
     }
     private void reload(){
         pairs=PairStore.list(this);
@@ -180,7 +191,7 @@ public final class Home extends Activity {
         String[] names=new String[pairs.size()];
         int checked=0;
         for(int i=0;i<pairs.size();i++){
-            names[i]=pairs.get(i).name;
+            names[i]=pairs.get(i).name+" · "+(pairs.get(i).id.equals(tvId)?address:pairs.get(i).host);
             if(pairs.get(i).id.equals(tvId))checked=i;
         }
         String[] ids=new String[pairs.size()];
@@ -221,7 +232,8 @@ public final class Home extends Activity {
         picker.setEnabled(!joining&&!sending&&!pairs.isEmpty());
         forget.setText(pairs.size()>1?"解除這台配對":"解除配對");
         forget.setVisibility(linked?View.VISIBLE:View.GONE);
-        forget.setEnabled(!sending);
+        forget.setEnabled(!sending&&!joining);
+        send.setText(linked?"傳送至 "+nameOf(tvId):"送到電視");
         scan.setText(linked?"新增電視":"掃描 QR Code");
         scan.setEnabled(!joining&&!sending);
         boolean ready=linked&&foreground&&!joining&&token!=null;
@@ -309,7 +321,7 @@ public final class Home extends Activity {
                 return;
             }
             pairs=PairStore.list(this);
-            lastTarget=null;
+            lastTarget=null;draftTv=null;
             tvId=id;
             address=invite.address;
             secret=value;
@@ -362,7 +374,7 @@ public final class Home extends Activity {
             String previous=token;
             token=null;
             if(reply.startsWith("READY ")){
-                if(!address.equals(host)){address=host;PairStore.updateHost(this,tvId,address);}
+                if(!address.equals(host)){address=host;PairStore.updateHost(this,tvId,address);pairs=PairStore.list(this);}
                 String[] fields=reply.split("\n",4);
                 token=fields[0].substring(6);
                 destinationApp=fields[1];
@@ -379,7 +391,8 @@ public final class Home extends Activity {
                 case "BUSY":label="請先完成電視選字";break;
                 case "OFF":label="電視鍵盤已關閉";break;
                 case "REVOKED":label="電視已撤銷配對，請重新掃描";break;
-                case "CONNECTING":case "DISCONNECTED":label="連線中斷，正在重新連線…";break;
+                case "CONNECTING":label="正在連線…";break;
+                case "DISCONNECTED":label="連線中斷，正在重新連線…";break;
                 case "WAITING":label="等候連線，請確認網路和電視鍵盤";break;
                 default:label=token==null?"等待電視鍵盤":destination+" · 已就緒";
             }
@@ -391,12 +404,12 @@ public final class Home extends Activity {
     }
     private void send(Wire.Edit edit){
         if(!(edit==null?send:edits[edit.ordinal()]).isEnabled())return;
-        if(edit==null&&(!destinationApp.equals(draftApp)||destinationApp.equals("unknown"))){
+        if(edit==null&&(!tvId.equals(draftTv)||!destinationApp.equals(draftApp)||destinationApp.equals("unknown"))){
             String expected=token;
             String text=draft.getText().toString();
             confirmation=new android.app.AlertDialog.Builder(this)
                 .setTitle("確認送出位置")
-                .setMessage("要將手機草稿送到「"+destination+"」嗎？\n"+destinationApp)
+                .setMessage("要將手機草稿送到「"+nameOf(tvId)+" · "+address+"」的「"+destination+"」嗎？\n"+destinationApp)
                 .setNegativeButton("取消",null)
                 .setPositiveButton("確認送出",(dialog,which)->{
                     if(foreground&&send.isEnabled()&&expected.equals(token)&&text.contentEquals(draft.getText()))

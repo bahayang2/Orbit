@@ -13,7 +13,9 @@ public class OrbitIME extends InputMethodService {
     private Words words;
     private English dictionary;
     private android.content.SharedPreferences style,history;
-    boolean dynamic,personal;
+    boolean dynamic,personal,compactDigits,contrast;
+    long pressStart;
+    String contextWord="";
     int focusColor, textScale, heightScale, gapScale;
     private Words.Match reading;
     private String lastWord="",lastCode="",pendingCode="",correctionTail="";
@@ -76,6 +78,8 @@ public class OrbitIME extends InputMethodService {
         board.openGrid();
     }
     void readStyle(){
+        compactDigits=style.getBoolean("compact",false);
+        contrast=style.getBoolean("contrast",false);
         dark=style.getBoolean("dark",false);
         dynamic=style.getBoolean("dynamic",true);
         focusColor=Customize.COLORS[Math.max(0,Math.min(3,style.getInt("focus",0)))];
@@ -184,7 +188,7 @@ public class OrbitIME extends InputMethodService {
     @Override public boolean onEvaluateFullscreenMode(){return false;}
     @Override public boolean onEvaluateInputViewShown(){return true;}
     @Override public View onCreateInputView(){return board=new Board(this);}
-    private void clearCandidates(){choices=Words.NONE;english=code=correctionTail="";page=0;if(words!=null)reading=words.lookup("");}
+    private void clearCandidates(){choices=Words.NONE;contextWord=english=code=correctionTail="";page=0;if(words!=null)reading=words.lookup("");}
     private void clearSession(){
         stopMove();cancelPress();releaseBack();held.clear();clearCandidates();draft=hint="";cursor=0;
         forgetSelection();shift=caps=symbols=false;
@@ -308,7 +312,30 @@ public class OrbitIME extends InputMethodService {
         }
     }
     String mode(){return symbols?"符號":zh?"注音":caps?"ABC":"abc";}
-    int pages(){return (choices.length+COUNT-1)/COUNT;}
+    int pageSize=COUNT;
+    int pages(){return (choices.length+pageSize-1)/pageSize;}
+    String readingLabel(){
+        if(!hint.isEmpty())return hint;
+        if(!english.isEmpty())return english;
+        if(code.isEmpty())return contextWord.isEmpty()?"聯想詞":"聯想 · "+contextWord;
+        StringBuilder label=new StringBuilder();
+        for(int i=0;i<code.length();i++){
+            char c=code.charAt(i);
+            if(i>0){
+                char prev=code.charAt(i-1);
+                if(Words.tone(prev)||(!Words.tone(c)&&(c<='ㄙ'||(prev>='ㄚ'&&prev<='ㄦ'))))label.append(" · ");
+            }
+            label.append(c);
+        }
+        return label.toString();
+    }
+    String holdLabel(){
+        String key=board.key();
+        if(board.expanded)return "收合";
+        if(key.equals("⌫"))return "連刪";
+        if(key.equals("空白")||key.equals("語言")||choices.length==0)return "切換語言";
+        return "展開選字";
+    }
     void flip(int delta){
         if(pages()<2)return;
         page=(page+delta+pages())%pages();board.toCandidates();
@@ -348,12 +375,12 @@ public class OrbitIME extends InputMethodService {
         clearCandidates();
         if(!tail.isEmpty())readCode(tail);
         else if(zh&&!symbols&&!secure&&words!=null&&!word.isEmpty()){
-            choices=words.find(word);
+            contextWord=word;choices=words.find(word);
         }
         board.leaveCandidates();refresh();
     }
     private void settle(){
-        if(!code.isEmpty()&&choices.length>0)select(page*COUNT);
+        if(!code.isEmpty()&&choices.length>0)select(page*pageSize);
         forgetSelection();clearCandidates();
     }
     private void switchLanguage(){
@@ -470,7 +497,7 @@ public class OrbitIME extends InputMethodService {
         hint="";
         if(board.row==0){
             if(k.equals("‹"))flip(-1);else if(k.equals("›"))flip(1);
-            else select(page*COUNT+board.col-1);
+            else select(page*pageSize+board.col-1);
             return;
         }
         if(k.length()==1&&Character.isDigit(k.charAt(0))){
@@ -481,7 +508,7 @@ public class OrbitIME extends InputMethodService {
             case "符號":case "返回":settle();symbols=!symbols;board.reset();break;
             case "⇧":if(caps){caps=shift=false;}else if(shift){caps=true;shift=false;}else shift=true;break;
             case "⌫":erase();return;
-            case "空白":if(!code.isEmpty()&&choices.length>0)select(page*COUNT);else{clearCandidates();emit(" ");}break;
+            case "空白":if(!code.isEmpty()&&choices.length>0)select(page*pageSize);else{clearCandidates();emit(" ");}break;
             case "選字":if(choices.length>0)board.openGrid();else hint="先輸入注音，再選字";break;
             case "重選":reselect();break;
             case "送出":submit();break;
@@ -501,7 +528,7 @@ public class OrbitIME extends InputMethodService {
         if(confirm(k)){
             if(!confirming&&n==0){
                 stopMove();
-                confirming=true;confirmKey=k;longAction=false;
+                pressStart=android.os.SystemClock.uptimeMillis();confirming=true;confirmKey=k;longAction=false;
                 Remote.changed();
                 board.postDelayed(longPress,430);board.invalidate();
             }else if(confirming&&confirmKey==k&&n>0&&!longAction&&

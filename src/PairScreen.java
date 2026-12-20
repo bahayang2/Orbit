@@ -22,6 +22,7 @@ public final class PairScreen extends Activity implements Remote.Pairing {
     private TextView title,detail;
     private Button renew,revoke,done;
     private int size;
+    private boolean unreadable;
     private final Runnable expired=()->message("配對碼已過期","請重新產生 QR Code。");
 
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -58,14 +59,15 @@ public final class PairScreen extends Activity implements Remote.Pairing {
         title=label(box,26,Color.WHITE);
         detail=label(box,17,0xffc6d8f9);
         done=button(box,"完成",v->finish());
-        renew=button(box,"重新產生 QR Code",v->generate());
-        revoke=button(box,"關閉並撤銷",v->{if(revokeKey())finish();});
+        renew=button(box,"重新產生 QR Code",v->confirm(true));
+        revoke=button(box,"關閉並撤銷",v->confirm(false));
         root.addView(box,metrics.widthPixels*43/100,-2);
         setContentView(root);
     }
     @Override protected void onStart(){
         super.onStart();
-        if(!Remote.restore(this)){
+        unreadable=!Remote.restore(this);
+        if(unreadable){
             message("無法讀取配對","請先重新啟動電視。若仍無法讀取，可撤銷舊授權後重新配對。");
             renew.setText("撤銷並重新配對");
             done.requestFocus();
@@ -95,7 +97,7 @@ public final class PairScreen extends Activity implements Remote.Pairing {
     }
     private boolean revokeKey(){
         Remote.configure(null);
-        if(PairStore.clear(this))return true;
+        if(PairStore.clear(this)){unreadable=false;return true;}
         message("撤銷失敗","請檢查儲存空間並重試。");
         return false;
     }
@@ -136,14 +138,24 @@ public final class PairScreen extends Activity implements Remote.Pairing {
         return new QRCodeWriter().encode(code,BarcodeFormat.QR_CODE,size,size,
             Collections.singletonMap(EncodeHintType.ERROR_CORRECTION,ErrorCorrectionLevel.Q));
     }
+    private void confirm(boolean renewPair){
+        if(renewPair&&Remote.key()==null&&!unreadable){generate();return;}
+        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this)
+            .setTitle(renewPair?"撤銷並重新配對？":"關閉手機輸入？")
+            .setMessage("原手機將無法再連線，必須重新掃描配對碼。")
+            .setNegativeButton("取消",null).setPositiveButton(renewPair?"重新配對":"撤銷",(d,k)->{
+                if(renewPair)generate();else if(revokeKey())finish();
+            }).show();
+        dialog.getButton(-2).requestFocus();
+    }
     private void generate(){
-        clear();
-        if(!revokeKey())return;
         String ip=localAddress();
         if(ip==null){
             message("找不到區域網路","請將電視與手機連至同一個私人網路，再重新產生配對碼。");
             return;
         }
+        clear();
+        if(!revokeKey())return;
         String payload=new Invite(ip,Remote.invite(this,tvName())).encode();
         try{
             BitMatrix bits=matrix(payload,size);
