@@ -7,6 +7,7 @@ import java.util.*;
 final class Media {
     interface Assets { InputStream open(String file) throws IOException; }
     private final Map<Character,List<Entry>> index=new HashMap<>();
+    private final Set<String> topics=new HashSet<>();
     private final Map<String,String[]> contexts=new HashMap<>();
 
     Media(Assets assets)throws IOException{
@@ -37,6 +38,7 @@ final class Media {
             String word=item.getKey();
             String[] endings=links.getOrDefault(word,links.get("@"+item.getValue()));
             if(endings==null)continue;
+            if(item.getValue().equals("主題"))topics.add(word);
             contexts.put(word,endings);
             for(String suffix:endings){
                 if(suffix.equals("MV")||sounds.containsKey(word+suffix))continue;
@@ -51,6 +53,7 @@ final class Media {
     private void add(Entry entry){
         index.computeIfAbsent(entry.sounds[0].charAt(0),k->new ArrayList<>()).add(entry);
     }
+    boolean isTopic(String word){return topics.contains(word);}
     String[] follow(String word){return contexts.get(word);}
 
     // Share continuations with the normal reading, but never promote a shortcut

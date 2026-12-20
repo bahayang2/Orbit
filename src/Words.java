@@ -56,8 +56,13 @@ final class Words {
     private static int pair(char first,char second){return (first<<16)|second;}
     String[] find(String word){
         String[] context=media==null?null:media.follow(word);
-        if(context!=null)return context;
-        return word.isEmpty()?NONE:follow.getOrDefault(word.substring(word.length()-1),NONE);
+        if(context!=null&&!media.isTopic(word))return context;
+        String[] common=word.isEmpty()?NONE:follow.getOrDefault(word.substring(word.length()-1),NONE);
+        if(context==null)return common;
+        // Keep the original last-character suggestions after the topic page.
+        Set<String> merged=new LinkedHashSet<>(Arrays.asList(context));
+        Collections.addAll(merged,common);
+        return merged.toArray(NONE);
     }
     // The source ranks characters across all readings. Correct known biases only
     // for these exact inputs, before applying the user's learned ranking.
