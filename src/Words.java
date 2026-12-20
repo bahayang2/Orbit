@@ -43,7 +43,8 @@ final class Words {
             char c=line.charAt(0);
             if(phoneme(c)){
                 int at=tone(line.charAt(1))?2:1;
-                if(at>=line.length())continue;
+                int space=line.indexOf(' ');
+                if(space<at||space==line.length()-1)continue;
                 buckets.computeIfAbsent(c,k->new ArrayList<>()).add(line);
                 // The second typed sound can skip a tone on the first syllable.
                 char second=line.charAt(at);
