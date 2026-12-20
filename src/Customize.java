@@ -45,7 +45,8 @@ public class Customize extends Activity{
         super.onCreate(b);prefs=getSharedPreferences("style",0);
         ScrollView scroller=new ScrollView(this);scroller.setBackgroundColor(0xff111a2c);
         LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(64),dp(24),dp(64),dp(24));scroller.addView(box);
+        int side=dp(getResources().getConfiguration().screenWidthDp<600?16:64);
+        box.setPadding(side,dp(24),side,dp(24));scroller.addView(box);
         TextView title=new TextView(this);title.setText("星環注音   /   鍵盤設定");title.setTextColor(Color.WHITE);title.setTextSize(26);box.addView(title);
         for(int i=0;i<8;i++){
             final int id=i;
