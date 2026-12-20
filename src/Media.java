@@ -15,8 +15,9 @@ final class Media {
         for(String file:new String[]{"music","anime","cinema","tv","endings","continuations"}){
             try(BufferedReader reader=new BufferedReader(new InputStreamReader(assets.open(file+".txt"),"UTF-8"))){
                 for(String line;(line=reader.readLine())!=null;){
+                    line=line.trim();
                     if(line.isEmpty())continue;
-                    String[] f=line.split(" ");
+                    String[] f=line.split("\\s+");
                     if(file.equals("continuations")){
                         if(f.length<2)throw new IOException("Invalid continuation: "+line);
                         links.put(f[0],Arrays.copyOfRange(f,1,f.length));
