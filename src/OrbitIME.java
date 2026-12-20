@@ -364,7 +364,8 @@ public class OrbitIME extends InputMethodService {
         }else hint=Words.tone(c)?"聲調不符":"請先選字或刪除";
     }
     private void latin(String s){
-        emit(s);shift=false;
+        if(!emit(s)){hint="未能輸入，請重試";return;}
+        shift=false;
         if(secure||dictionary==null||s.length()!=1){clearCandidates();return;}
         if(s.equals(".")||s.equals("@"))english=s;
         else if(Character.isLetter(s.charAt(0)))english+=s;
