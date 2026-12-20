@@ -90,6 +90,7 @@ public class OrbitIME extends InputMethodService {
         if(!personal||code.isEmpty())return;
         String id=countKey(word);
         int count=history.getInt(id,0);
+        if(count>=9999)return;
         android.content.SharedPreferences.Editor edit=history.edit();
         if(count==0){
             Map<String,?> all=history.getAll();
@@ -98,7 +99,7 @@ public class OrbitIME extends InputMethodService {
                 edit.remove(rare);
             }
         }
-        edit.putInt(id,Math.min(9999,count+1)).apply();
+        edit.putInt(id,count+1).apply();
     }
     private void readCode(String value){
         code=value;page=0;
