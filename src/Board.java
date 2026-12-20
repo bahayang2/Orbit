@@ -330,9 +330,10 @@ final class Board extends View {
         text(c,"‹",left+cell*.18f,u*.61f,u*.65f,cell*.4f,mute,true);
         text(c,"›",right-cell*.18f,u*.61f,u*.65f,cell*.4f,mute,true);
         text(c,(start/GRID+1)+" / "+((ime.choices.length+GRID-1)/GRID),right-cell*.9f,u*.61f,u*.36f,cell,mute,false);
+        RectF b=new RectF();
         for(int i=0;i<GRID&&start+i<ime.choices.length;i++){
             float x=left+cell*(i%6),y=u*(1.2f+i/6);
-            RectF b=new RectF(x,y,x+cell,y+u);b.inset(u*.055f,u*.055f);
+            b.set(x,y,x+cell,y+u);b.inset(u*.055f,u*.055f);
             boolean active=gridIndex==start+i;
             box(c,b,active?ime.focusColor:color(0xffffffff,0xff293342),u*.15f);
             text(c,ime.choices[start+i],b.centerX(),b.centerY(),u*.54f,cell*.85f,active?Color.WHITE:ink,true);
