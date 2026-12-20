@@ -459,6 +459,7 @@ public class OrbitIME extends InputMethodService {
         else if(!sendDefaultEditorAction(true))sendDownUpKeyEvents(66);
     }
     void tap(String k){
+        if(k.isEmpty())return;
         hint="";
         if(board.row==0){
             if(k.equals("‹"))flip(-1);else if(k.equals("›"))flip(1);
