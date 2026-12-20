@@ -25,6 +25,7 @@ public class Customize extends Activity{
         GradientDrawable shape=new GradientDrawable();shape.setCornerRadius(dp(12));
         shape.setColor(b.hasFocus()?COLORS[value(2)]:0xff25344c);
         b.setBackground(shape);b.setTextColor(Color.WHITE);
+        if(i!=7)b.setContentDescription(LABEL[i]+"，"+VALUES[i][value(i)]);
         b.setText(i==7?"清除學習紀錄":LABEL[i]+"      ‹    "+VALUES[i][value(i)]+"    ›");
     }
     void step(int i,int delta){
