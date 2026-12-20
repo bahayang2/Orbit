@@ -343,7 +343,7 @@ public class OrbitIME extends InputMethodService {
                         hint="替換失敗，請確認輸入內容";refresh();return;
                     }
                 }finally{ic.endBatchEdit();}
-            }else emit(out.substring(english.length()));
+            }else if(!emit(out.substring(english.length()))){hint="未能補字，請重試";refresh();return;}
         }else if(!commitChoice(word,board.expanded||board.row==0,tail))return;
         clearCandidates();
         if(!tail.isEmpty())readCode(tail);
