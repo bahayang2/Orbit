@@ -50,7 +50,7 @@ final class Words {
                 char second=line.charAt(at);
                 if(phoneme(second))pairs.computeIfAbsent(pair(c,second),k->new ArrayList<>()).add(line);
             }
-            else follow.put(line.substring(0,1),line.substring(2).split(" "));
+            else if(line.length()>2&&line.charAt(1)==' ')follow.put(line.substring(0,1),line.substring(2).split(" "));
         }
     }
     private static int pair(char first,char second){return (first<<16)|second;}
