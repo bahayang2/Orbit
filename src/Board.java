@@ -13,6 +13,7 @@ final class Board extends View {
     boolean expanded;
     private int gridIndex;
     private static final int GRID=24;
+    private static final float[] GAPS={.032f,.054f,.082f,.11f};
     private static final float[] TEXT_SCALE={.87f,1f,1.12f,1.23f};
     private static final Typeface MEDIUM=Typeface.create("sans-serif-medium",0);
     private final int[] lastRow=new int[2],lastCol={0,0};
@@ -377,6 +378,7 @@ final class Board extends View {
                 text(c,(row==0?"OK 確認":"長按 OK 展開")+"   "+(ime.page+1)+"/"+ime.pages(),left+w/2,head+step*.237f,step*.27f,w*.92f,sub,false);
             }
         }
+        float gap=GAPS[ime.gapScale]*step;
         for(int r=0;r<rows.size();r++)for(int i=0;i<rows.get(r).size();i++){
             Key key=rows.get(r).get(i);String v=key.value;
             boolean sel=(focusVisible&&row==r&&col==i)||(r==pressedRow&&i==pressedCol);
@@ -385,7 +387,6 @@ final class Board extends View {
             boolean digit=phone?(r>0&&r<letterStart):(r>0&&r<bottomRow&&key.box.left>=padStart);
             boolean quietDigit=phone&&digit;
             boolean arrow=v.equals("‹")||v.equals("›");
-            float gap=new float[]{.032f,.054f,.082f,.11f}[ime.gapScale]*step;
             RectF b=new RectF(key.box);b.inset(gap*.85f,gap);
             boolean blocked=r>0&&ime.blocked(v);
             float x=b.centerX(),y=b.centerY(),rad=step*(action?.44f:.155f);
