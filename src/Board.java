@@ -379,6 +379,7 @@ final class Board extends View {
                 text(c,(row==0?"OK 確認":"長按 OK 展開")+"   "+(ime.page+1)+"/"+ime.pages(),left+w/2,head+step*.237f,step*.27f,w*.92f,sub,false);
             }
         }
+        RectF b=new RectF(),shadow=new RectF();
         float gap=GAPS[ime.gapScale]*step;
         for(int r=0;r<rows.size();r++)for(int i=0;i<rows.get(r).size();i++){
             Key key=rows.get(r).get(i);String v=key.value;
@@ -388,7 +389,7 @@ final class Board extends View {
             boolean digit=phone?(r>0&&r<letterStart):(r>0&&r<bottomRow&&key.box.left>=padStart);
             boolean quietDigit=phone&&digit;
             boolean arrow=v.equals("‹")||v.equals("›");
-            RectF b=new RectF(key.box);b.inset(gap*.85f,gap);
+            b.set(key.box);b.inset(gap*.85f,gap);
             boolean blocked=r>0&&ime.blocked(v);
             float x=b.centerX(),y=b.centerY(),rad=step*(action?.44f:.155f);
             int fg=sel?0xffffffff:action?color(0xff08357b,0xffd9eaff):r==0&&i==1?accent:quietDigit?mute:ink;
@@ -403,7 +404,7 @@ final class Board extends View {
                 b.inset(-step*.025f,-step*.018f);
                 box(c,b,ime.pressed()?0xff143e99:ime.focusColor,rad);
             }else if(r>0){
-                RectF shadow=new RectF(b);shadow.offset(0,step*.032f);
+                shadow.set(b);shadow.offset(0,step*.032f);
                 box(c,shadow,color(0xffbac6d6,0xff0e1319),rad);
                 box(c,b,action?color(0xffb6d4ff,0xff31568c):quietDigit?color(0xffe1ecff,0xff2e4058):digit?color(0xffd5e6ff,0xff304562):fn?color(0xffd5e1f2,0xff37455b):color(0xffffffff,0xff293342),rad);
             }else if(phone&&!arrow){
