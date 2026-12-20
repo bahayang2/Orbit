@@ -79,7 +79,7 @@ final class Link {
             Wire candidate=new Wire(socket,secret,false);
             candidate.send("CHECK");
             String initial=candidate.receive();
-            if(!initial.matches("READY [0-9a-f]{32}\\n[^\\n]+\\n[^\\n]+\\n[^\\n]+|BUSY|OFF|BLOCKED"))return;
+            if(!validState(initial))return;
             socket.setSoTimeout(Wire.IDLE_TIMEOUT_MS);
             if(!post(()->{
                 if(stopped||n!=attempt||wire!=null){candidate.close();return;}
@@ -151,9 +151,11 @@ final class Link {
         int delay=Math.min(1000,100<<Math.min(4,failures++));
         retry=control.schedule(this::connect,delay,TimeUnit.MILLISECONDS);
     }
+    private static boolean validState(String status){return status.matches("READY [0-9a-f]{32}\\n[^\\n]+\\n[^\\n]+\\n[^\\n]+|BUSY|OFF|BLOCKED");}
     private void state(String status){
         if(status.equals("OFF")||status.equals("REVOKED")){disconnect(status);return;}
-        ready=status.startsWith("READY ")&&status.length()>=38?status.substring(6,38):null;
+        if(status.startsWith("READY ")&&!validState(status)){disconnect("DISCONNECTED");return;}
+        ready=status.startsWith("READY ")?status.substring(6,38):null;
         listener.state(host,status);
     }
     private void receive(String event){
