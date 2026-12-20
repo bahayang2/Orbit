@@ -30,7 +30,8 @@ final class English {
         for(String line;(line=r.readLine())!=null;){
             int tab=line.indexOf('\t');
             if(tab>0)try{
-                dictionary.add(line.substring(0,tab),Integer.parseInt(line.substring(tab+1)));
+                int level=Integer.parseInt(line.substring(tab+1));
+                if(level>=0&&level<=32767)dictionary.add(line.substring(0,tab),level);
             }catch(NumberFormatException malformed){
                 // Ignore a damaged frequency field instead of failing the whole dictionary.
             }
