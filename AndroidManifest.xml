@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="tw.local.orbitime" android:versionCode="132" android:versionName="14.1">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="tw.local.orbitime" android:versionCode="133" android:versionName="14.2">
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
