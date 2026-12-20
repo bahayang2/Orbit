@@ -239,7 +239,7 @@ final class Board extends ViewGroup {
             addRow(left,mainEnd,top+step*4,step,new String[]{ime.symbols?"返回":"符號","語言",
                     ime.zh&&!ime.symbols?"，":",","←","空白","→",ime.zh&&!ime.symbols?(ime.canReselect()?"重選":"選字"):"@",
                     ime.zh&&!ime.symbols?"。":"."},1.18f,1.32f,.78f,.83f,3.58f,.83f,1,.75f);
-            appendPad(top+step*4,ime.voiceField()&&!DangbeiVoiceKey.isMax1()
+            appendPad(top+step*4,ime.voiceField()&&!RemoteVoiceKey.isMax1()
                     ?new String[]{"語音","送出"}:new String[]{"送出"});
         }
         if(row<0||row>=rows.size()){row=letterStart;col=0;}
@@ -400,7 +400,7 @@ final class Board extends ViewGroup {
                 String help=ime.hint;
                 if(help.isEmpty()){
                     if(ime.secure)help="密碼欄位  ·  已停用建議";
-                    else if(DangbeiVoiceKey.isMax1()&&ime.voiceField())help="按住遙控器麥克風鍵說話";
+                    else if(RemoteVoiceKey.isMax1()&&ime.voiceField())help="按住遙控器麥克風鍵說話";
                     else help=ime.symbols?"符號與數字":ime.zh?"繁體中文  ·  大千注音":"English  ·  QWERTY";
                 }
                 text(c,help,mid,head,step*.365f,mid*.94f,sub,true);

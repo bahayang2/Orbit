@@ -18,7 +18,6 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
 import org.json.JSONException;
 
 /** Capture locally, then run the imported OpenTypeless recognition and polish stages. */
@@ -41,7 +40,11 @@ public class SpeechInput {
     public void start(Consumer<String> status,BiConsumer<String,String> result){
         start(null,status,result);
     }
-    public void start(Supplier<AudioDeviceInfo> remote,Consumer<String> status,BiConsumer<String,String> result){
+    public interface RemoteInput {
+        /** Null selects the system microphone. Throw if a specific route is mandatory but unavailable. */
+        AudioDeviceInfo select()throws RemoteMicError;
+    }
+    public void start(RemoteInput remote,Consumer<String> status,BiConsumer<String,String> result){
         if(active())return;
         if(!permitted(context)){status.accept("請到星環首頁「語音輸入設定」授權麥克風。");return;}
         Session s=new Session(remote,status,result);
@@ -63,13 +66,13 @@ public class SpeechInput {
     }
 
     private final class Session {
-        final Supplier<AudioDeviceInfo> remote;
+        final RemoteInput remote;
         final Consumer<String> status;
         final BiConsumer<String,String> result;
         final VoiceApi api=new VoiceApi();
         volatile boolean stopped,cancelled;
         Runnable timeout;
-        Session(Supplier<AudioDeviceInfo> remote,Consumer<String> status,BiConsumer<String,String> result){
+        Session(RemoteInput remote,Consumer<String> status,BiConsumer<String,String> result){
             this.remote=remote;this.status=status;this.result=result;
         }
         void message(String text,boolean whileRecording){main.post(()->{
@@ -113,19 +116,20 @@ public class SpeechInput {
             ByteArrayOutputStream out=new ByteArrayOutputStream(Math.min(maxBytes,rate*4));
             try{
                 if(recorder.getState()!=AudioRecord.STATE_INITIALIZED)throw new IOException("AudioRecord not initialized");
-                AudioDeviceInfo input=remote==null?null:remote.get();
-                if(remote!=null&&(input==null||!recorder.setPreferredDevice(input)))
+                AudioDeviceInfo input=remote==null?null:remote.select();
+                if(input!=null&&!recorder.setPreferredDevice(input))
                     throw new RemoteMicError("無法選用遙控器麥克風，請確認藍牙連線。");
                 if(stopped||cancelled)return new byte[0];
                 recorder.startRecording();
                 if(recorder.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException("Mic not recording");
-                message(input==null?"正在錄音… 放開後轉寫":REMOTE_RECORDING,true);
+                message(remote==null?"正在錄音… 放開後轉寫":
+                        input==null?"系統麥克風錄音中，放開後辨識":REMOTE_RECORDING,true);
                 long deadline=SystemClock.elapsedRealtime()+seconds*1000L;
                 byte[] buffer=new byte[2048];
                 int peak=0;
                 while(!stopped&&!cancelled&&out.size()<maxBytes&&SystemClock.elapsedRealtime()<deadline){
                     int n=recorder.read(buffer,0,Math.min(buffer.length,maxBytes-out.size()),
-                        input==null?AudioRecord.READ_BLOCKING:AudioRecord.READ_NON_BLOCKING);
+                        remote==null?AudioRecord.READ_BLOCKING:AudioRecord.READ_NON_BLOCKING);
                     if(n<0||(n&1)!=0)throw new IOException("Mic read failed");
                     if(n==0){SystemClock.sleep(10);continue;}
                     if(input!=null){
@@ -140,10 +144,11 @@ public class SpeechInput {
                     out.write(buffer,0,n);
                 }
                 if(cancelled)return new byte[0];
-                if(input!=null){
+                if(remote!=null){
+                    AudioDeviceInfo routed=recorder.getRoutedDevice();
                     AudioRecordingConfiguration config=Build.VERSION.SDK_INT>=29?recorder.getActiveRecordingConfiguration():null;
                     boolean muted=Build.VERSION.SDK_INT>=29&&config!=null&&config.isClientSilenced();
-                    android.util.Log.i("Orbit","remote.capture device="+input.getId()+" samples="+out.size()/2+
+                    android.util.Log.i("Orbit","remote.capture device="+(routed==null?"unknown":routed.getId())+" samples="+out.size()/2+
                         " peak="+peak+" silenced="+(config==null?"unknown":Boolean.toString(muted)));
                     if(peak==0&&muted)throw new RemoteMicError("系統已將遙控器錄音靜音，請關閉其他語音服務。");
                     if(!stopped)throw new RemoteMicError("已達錄音上限，未收到放開訊號，已取消。");
@@ -155,8 +160,8 @@ public class SpeechInput {
             }
         }
     }
-    private static final class RemoteMicError extends IOException {
-        RemoteMicError(String message){super(message);}
+    public static final class RemoteMicError extends IOException {
+        public RemoteMicError(String message){super(message);}
     }
     private static String error(String stage,Exception failure){
         if(failure instanceof VoiceApi.HttpError){
