@@ -64,7 +64,7 @@ public class Customize extends Activity{
             decorate(i);
         }
         TextView t=new TextView(this);t.setTextSize(15);t.setTextColor(0xffb8cbe7);t.setPadding(0,dp(14),0,0);
-        t.setText("使用左右鍵調整，按返回鍵離開。設定會在下次開啟鍵盤時套用。\n選字次數只存於本機，不記錄完整輸入內容。");
+        t.setText("點選項目或使用左右鍵調整，按返回鍵離開。設定會在下次開啟鍵盤時套用。\n選字次數只存於本機，不記錄完整輸入內容。");
         box.addView(t);setContentView(scroller);buttons[0].requestFocus();
     }
 }
