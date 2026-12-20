@@ -51,7 +51,8 @@ public class Customize extends Activity{
         for(int i=0;i<8;i++){
             final int id=i;
             Button x=buttons[i]=new Button(this);x.setTextSize(18);x.setFocusable(true);
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(56));lp.topMargin=dp(8);
+            x.setMinimumHeight(dp(56));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(8);
             box.addView(x,lp);
             x.setOnClickListener(v->step(id,1));
             x.setOnFocusChangeListener((v,f)->decorate(id));
