@@ -331,7 +331,7 @@ public class OrbitIME extends InputMethodService {
             String out=caps?word.toUpperCase(Locale.US):word;
             if(!caps&&Character.isUpperCase(english.charAt(0)))out=Character.toUpperCase(out.charAt(0))+out.substring(1);
             InputConnection ic=getCurrentInputConnection();
-            if(play&&draft.substring(0,cursor).endsWith(english)){
+            if(play&&draft.startsWith(english,cursor-english.length())){
                 draft=draft.substring(0,cursor-english.length())+draft.substring(cursor);
                 cursor-=english.length();emit(out);
             }else if(!play&&ic!=null&&english.equals(String.valueOf(ic.getTextBeforeCursor(english.length(),0)))){
@@ -385,7 +385,7 @@ public class OrbitIME extends InputMethodService {
         boolean shorten=!secure&&!english.isEmpty();
         if(play){
             if(cursor==0){clearCandidates();return "BOUNDARY";}
-            shorten=shorten&&draft.substring(0,cursor).endsWith(english);
+            shorten=shorten&&draft.startsWith(english,cursor-english.length());
             int i=draft.offsetByCodePoints(cursor,-1);
             draft=draft.substring(0,i)+draft.substring(cursor);cursor=i;
         }else if(ic!=null){
