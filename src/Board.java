@@ -13,6 +13,7 @@ final class Board extends View {
     boolean expanded;
     private int gridIndex;
     private static final int GRID=24;
+    private static final float[] TEXT_SCALE={.87f,1f,1.12f,1.23f};
     private static final Typeface MEDIUM=Typeface.create("sans-serif-medium",0);
     private final int[] lastRow=new int[2],lastCol={0,0};
     void rememberFocus(){
@@ -284,7 +285,7 @@ final class Board extends View {
     }
     private void text(Canvas c,String value,float x,float y,float size,float max,int ink,boolean strong){
         paint.setTypeface(strong?MEDIUM:Typeface.DEFAULT);
-        size*=new float[]{.87f,1f,1.12f,1.23f}[ime.textScale];paint.setTextSize(size);paint.setTextAlign(Paint.Align.CENTER);
+        size*=TEXT_SCALE[ime.textScale];paint.setTextSize(size);paint.setTextAlign(Paint.Align.CENTER);
         float width=paint.measureText(value);
         if(width>max)paint.setTextSize(size*max/width);
         paint.setStyle(Paint.Style.FILL);paint.setColor(ink);
