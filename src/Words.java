@@ -135,6 +135,7 @@ final class Words {
     String[] candidates(String s){return lookup(s).words;}
     static String[] rank(String[] base,java.util.function.ToIntFunction<String> count){
         // Stable sort preserves the dictionary ranking for ties.
+        if(base.length<2)return base;
         String[] a=base.clone();
         Map<String,Integer> hits=new HashMap<>();
         for(String word:a)hits.put(word,count.applyAsInt(word));
