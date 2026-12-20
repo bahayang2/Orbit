@@ -90,12 +90,15 @@ public class OrbitIME extends InputMethodService {
         if(!personal||code.isEmpty())return;
         String id=countKey(word);
         int count=history.getInt(id,0);
-        if(count==0&&history.getAll().size()>=512){
+        android.content.SharedPreferences.Editor edit=history.edit();
+        if(count==0){
             Map<String,?> all=history.getAll();
-            String rare=Collections.min(all.keySet(),Comparator.comparingInt(k->history.getInt(k,0)));
-            history.edit().remove(rare).apply();
+            if(all.size()>=512){
+                String rare=Collections.min(all.keySet(),Comparator.comparingInt(k->(Integer)all.get(k)));
+                edit.remove(rare);
+            }
         }
-        history.edit().putInt(id,Math.min(9999,count+1)).apply();
+        edit.putInt(id,Math.min(9999,count+1)).apply();
     }
     private void readCode(String value){
         code=value;page=0;
