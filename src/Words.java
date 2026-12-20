@@ -136,10 +136,14 @@ final class Words {
     static String[] rank(String[] base,java.util.function.ToIntFunction<String> count){
         // Stable sort preserves the dictionary ranking for ties.
         if(base.length<2)return base;
-        String[] a=base.clone();
         Map<String,Integer> hits=new HashMap<>();
-        for(String word:a)hits.put(word,count.applyAsInt(word));
-        Arrays.sort(a,(x,y)->Integer.compare(hits.get(y),hits.get(x)));
+        for(String word:base){
+            int n=count.applyAsInt(word);
+            if(n!=0)hits.put(word,n);
+        }
+        if(hits.isEmpty())return base;
+        String[] a=base.clone();
+        Arrays.sort(a,(x,y)->Integer.compare(hits.getOrDefault(y,0),hits.getOrDefault(x,0)));
         return a;
     }
 }
