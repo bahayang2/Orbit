@@ -18,7 +18,7 @@ public class Customize extends Activity{
     int dp(int v){return Math.round(v*getResources().getDisplayMetrics().density);}
     int value(int i){
         if(i>=4)return prefs.getBoolean(KEYS[i],i!=4)?1:0;
-        return prefs.getInt(KEYS[i],i==2?0:1);
+        return Math.max(0,Math.min(VALUES[i].length-1,prefs.getInt(KEYS[i],i==2?0:1)));
     }
     void decorate(int i){
         Button b=buttons[i];
