@@ -157,13 +157,17 @@ public final class Home extends Activity {
         ui.add(box,forget,SM);
         ui.add(box,ui.button("語音輸入設定",false,v->startActivity(new Intent(this,VoiceSetup.class))),SM);
         draft.addTextChangedListener(new TextWatcher(){
-            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
-            public void onTextChanged(CharSequence s,int start,int before,int count){}
+            private int removed;
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){
+                removed=draftBytes(s,start,count);
+            }
+            public void onTextChanged(CharSequence s,int start,int before,int count){
+                bytes+=draftBytes(s,start,count)-removed;
+            }
             public void afterTextChanged(Editable s){
                 if(speech.active()){speech.cancel();voiceStatus.setText("草稿已變更，已取消語音輸入。");}
                 if(s.length()==0){draftApp=draftTv=null;}
                 else if(draftApp==null){draftApp=token==null?"":destinationApp;draftTv=tvId;}
-                bytes=s.toString().getBytes(StandardCharsets.UTF_8).length;
                 refresh();
             }
         });
@@ -188,6 +192,19 @@ public final class Home extends Activity {
             refresh();
             checkTarget();
         }else welcome("已解除此手機的配對");
+    }
+    private static int draftBytes(CharSequence text,int start,int count){
+        int size=0;
+        for(int i=Math.max(0,start-1);i<start+count;i++){
+            char c=text.charAt(i);
+            if(c<0x80)size++;
+            else if(c<0x800)size+=2;
+            else if(Character.isLowSurrogate(c))size++;
+            else if(Character.isHighSurrogate(c))
+                size+=i+1<text.length()&&Character.isLowSurrogate(text.charAt(i+1))?3:1;
+            else size+=3;
+        }
+        return size;
     }
     private boolean pairListUnavailable;
     private void reload(){
