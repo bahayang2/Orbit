@@ -20,7 +20,7 @@ public final class Home extends Activity {
     private String address,secret,token,lastTarget,tvId;
     private java.util.List<PairStore.Pair> pairs=new java.util.ArrayList<>();
     private String destination="",destinationApp="";
-    private String draftApp,draftTv;
+    private String draftApp,draftTv,draftTarget;
     private android.app.AlertDialog confirmation;
     private int generation,bytes;
     private boolean foreground,sending,joining,privateDestination,voiceHeld;
@@ -166,8 +166,10 @@ public final class Home extends Activity {
             }
             public void afterTextChanged(Editable s){
                 if(speech.active()){speech.cancel();voiceStatus.setText("草稿已變更，已取消語音輸入。");}
-                if(s.length()==0){draftApp=draftTv=null;}
-                else if(draftApp==null){draftApp=token==null?"":destinationApp;draftTv=tvId;}
+                if(s.length()==0){draftApp=draftTv=draftTarget=null;}
+                else if(draftApp==null){
+                    draftApp=token==null?"":destinationApp;draftTv=tvId;draftTarget=token;
+                }
                 refresh();
             }
         });
@@ -546,7 +548,7 @@ public final class Home extends Activity {
     }
     private void send(Wire.Edit edit){
         if(!(edit==null?send:edits[edit.ordinal()]).isEnabled())return;
-        if(edit==null&&(!tvId.equals(draftTv)||!destinationApp.equals(draftApp)||destinationApp.equals("unknown"))){
+        if(edit==null&&(!tvId.equals(draftTv)||!token.equals(draftTarget)||!destinationApp.equals(draftApp)||destinationApp.equals("unknown"))){
             String expected=token;
             String text=draft.getText().toString();
             confirmation=new android.app.AlertDialog.Builder(this)
