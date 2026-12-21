@@ -529,7 +529,8 @@ public class OrbitIME extends InputMethodService {
         hint="";forgetSelection();
         String result="EDITED";
         if(!code.isEmpty()){
-            readCode(code.substring(0,code.length()-1));
+            if(code.length()==1)clearCandidates();
+            else readCode(code.substring(0,code.length()-1));
         }else result=eraseText();
         if(board.expanded||board.row==0)board.leaveCandidates();refresh();
         return result;
