@@ -430,8 +430,8 @@ public class OrbitIME extends InputMethodService {
         InputConnection ic=getCurrentInputConnection();
         return ic!=null&&ic.commitText(s,1);
     }
-    void select(int i){
-        if(i<0||i>=choices.length)return;
+    boolean select(int i){
+        if(i<0||i>=choices.length)return false;
         String word=choices[i];
         String tail=correctionTail;
         if(!english.isEmpty()){
@@ -444,27 +444,27 @@ public class OrbitIME extends InputMethodService {
             }else if(!play&&ic!=null&&english.equals(String.valueOf(ic.getTextBeforeCursor(english.length(),0)))){
                 ic.beginBatchEdit();
                 try{
-                    if(!ic.deleteSurroundingText(english.length(),0)){hint="無法替換，請重試";refresh();return;}
+                    if(!ic.deleteSurroundingText(english.length(),0)){hint="無法替換，請重試";refresh();return false;}
                     if(!emit(out)){
                         if(!emit(english))clearCandidates();
-                        hint="替換失敗，請確認輸入內容";refresh();return;
+                        hint="替換失敗，請確認輸入內容";refresh();return false;
                     }
                 }finally{ic.endBatchEdit();}
-            }else if(!emit(out.substring(english.length()))){hint="未能補字，請重試";refresh();return;}
-        }else if(!commitChoice(word,board.expanded||board.row==0,tail))return;
+            }else if(!emit(out.substring(english.length()))){hint="未能補字，請重試";refresh();return false;}
+        }else if(!commitChoice(word,board.expanded||board.row==0,tail)){refresh();return false;}
         clearCandidates();
         if(!tail.isEmpty())readCode(tail);
         else if(zh&&!symbols&&!secure&&words!=null&&!word.isEmpty()){
             contextWord=word;choices=words.find(word);
         }
-        board.leaveCandidates();refresh();
+        board.leaveCandidates();refresh();return true;
     }
-    private void settle(){
-        if(!code.isEmpty()&&choices.length>0)select(page*pageSize);
-        forgetSelection();clearCandidates();
+    private boolean settle(){
+        if(!code.isEmpty()&&choices.length>0&&!select(page*pageSize))return false;
+        forgetSelection();clearCandidates();return true;
     }
     private void switchLanguage(){
-        board.rememberFocus();settle();zh=!zh;symbols=shift=caps=false;
+        board.rememberFocus();if(!settle())return;zh=!zh;symbols=shift=caps=false;
         if(!secure)getSharedPreferences("style",0).edit().putBoolean("zh",zh).apply();
         board.restoreFocus();refresh();
     }
@@ -527,7 +527,7 @@ public class OrbitIME extends InputMethodService {
         return result;
     }
     String moveCursor(int step){
-        settle();
+        if(!settle())return "FAILED";
         String result="EDITED";
         if(play){
             if((step<0&&cursor>0)||(step>0&&cursor<draft.length()))cursor=draft.offsetByCodePoints(cursor,step);
@@ -560,7 +560,7 @@ public class OrbitIME extends InputMethodService {
     private void submit(){
         InputConnection ic=getCurrentInputConnection();
         if(!play&&ic==null)return;
-        settle();
+        if(!settle())return;
         if(play){
             if(ic==null||(!draft.isEmpty()&&!ic.commitText(draft,1))){
                 hint="送出失敗，請重試";
@@ -583,11 +583,11 @@ public class OrbitIME extends InputMethodService {
             return;
         }
         if(k.length()==1&&Character.isDigit(k.charAt(0))){
-            settle();emit(k);refresh();return;
+            if(settle())emit(k);refresh();return;
         }
         switch(k){
             case "語言":switchLanguage();return;
-            case "符號":case "返回":settle();symbols=!symbols;board.reset();break;
+            case "符號":case "返回":if(!settle())return;symbols=!symbols;board.reset();break;
             case "⇧":if(caps){caps=shift=false;}else if(shift){caps=true;shift=false;}else shift=true;break;
             case "⌫":erase();return;
             case "空白":if(!code.isEmpty()&&choices.length>0)select(page*pageSize);else{clearCandidates();emit(" ");}break;
@@ -599,7 +599,7 @@ public class OrbitIME extends InputMethodService {
             default:
                 if(zh&&!symbols&&"ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙㄧㄨㄩㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣㄤㄥㄦˊˇˋ˙".contains(k))phonetic(k);
                 else if(!zh&&!symbols)latin(k);
-                else{settle();emit(k);}
+                else if(settle())emit(k);
         }
         refresh();
     }
@@ -652,7 +652,7 @@ public class OrbitIME extends InputMethodService {
         else if(k==67)erase();
         else if(k==204||k==82){if(n==0)switchLanguage();}
         else if((k==92||k==93||k==166||k==167)&&choices.length>0){int d=k==92||k==166?-1:1;if(board.expanded)board.turnGrid(d);else flip(d);}
-        else if(k>=7&&k<=16){board.leaveCandidates();settle();emit(Integer.toString(k-7));refresh();}
+        else if(k>=7&&k<=16){board.leaveCandidates();if(settle())emit(Integer.toString(k-7));refresh();}
         else return super.onKeyDown(k,event);
         held.put(k,true);return true;
     }

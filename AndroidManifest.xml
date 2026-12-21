@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="tw.local.orbitime" android:versionCode="225" android:versionName="23.4">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="tw.local.orbitime" android:versionCode="226" android:versionName="23.5">
  <uses-permission android:name="android.permission.RECORD_AUDIO"/>
  <uses-feature android:name="android.hardware.microphone" android:required="false"/>
  <uses-permission android:name="android.permission.INTERNET"/>
