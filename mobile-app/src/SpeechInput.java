@@ -312,8 +312,10 @@ public class SpeechInput {
                 recorder.startRecording();
                 if(recorder.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException("Mic not recording");
                 main.post(()->{if(current==this)arm((seconds+3)*1000L,"錄音逾時，已取消。");});
-                message(local?"本機測音中，放開結束":remote==null?"正在錄音… 放開後轉寫":
-                        input==null?"系統麥克風錄音中，放開後辨識":REMOTE_RECORDING,true);
+                boolean waitingForRoute=input!=null;
+                String recording=local?"本機測音中，放開結束":remote==null?"正在錄音… 放開後轉寫":
+                        input==null?"系統麥克風錄音中，放開後辨識":REMOTE_RECORDING;
+                if(!waitingForRoute)message(recording,true);
                 long start=SystemClock.elapsedRealtime(),deadline=start+seconds*1000L,next=start+150;
                 byte[] buffer=new byte[2048];
                 Level level=new Level();
@@ -323,12 +325,21 @@ public class SpeechInput {
                         AudioRecord.READ_NON_BLOCKING);
                     if(n<0||(n&1)!=0)throw new IOException("Mic read failed");
                     AudioDeviceInfo actual=recorder.getRoutedDevice();
-                    if(n>0&&input!=null){
+                    long now=SystemClock.elapsedRealtime();
+                    if(waitingForRoute){
+                        if(now-start>=600)throw new RemoteMicError("遙控器音訊路由逾時，請重新按住再試。");
+                        if(actual==null){
+                            received+=n;
+                            if(n==0)SystemClock.sleep(10);
+                            continue;
+                        }
+                    }
+                    if(input!=null&&(n>0||waitingForRoute)){
                         if(actual==null||actual.getId()!=input.getId())
                             throw new RemoteMicError("錄音未連到遙控器，已取消。");
+                        if(waitingForRoute){waitingForRoute=false;message(recording,true);}
                     }
                     level.add(buffer,n);
-                    long now=SystemClock.elapsedRealtime();
                     if(now>=next&&local){
                         report=reading(recorder,level,now-start,false);
                         message(report,true);next=now+200;
@@ -342,6 +353,7 @@ public class SpeechInput {
                     if(!local)out.append(buffer,n);
                 }
                 if(cancelled)return null;
+                if(waitingForRoute)throw new RemoteMicError("未確認遙控器音訊路由，未送出錄音。");
                 if(local){
                     report=reading(recorder,level,SystemClock.elapsedRealtime()-start,true)+"\n本機測試結束，未上傳。";
                     return null;
