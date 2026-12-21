@@ -47,6 +47,7 @@ final class Words {
                 if(space<at||space==line.length()-1)continue;
                 buckets.computeIfAbsent(c,k->new ArrayList<>()).add(line);
                 // The second typed sound can skip a tone on the first syllable.
+                if(at==2)pairs.computeIfAbsent(pair(c,line.charAt(1)),k->new ArrayList<>()).add(line);
                 char second=line.charAt(at);
                 if(phoneme(second))pairs.computeIfAbsent(pair(c,second),k->new ArrayList<>()).add(line);
             }
@@ -104,7 +105,7 @@ final class Words {
         }
         LinkedHashSet<String> exact=new LinkedHashSet<>(),more=new LinkedHashSet<>();
         char firstSound=code.charAt(0);
-        List<String> lines=code.length()>1&&phoneme(code.charAt(1))
+        List<String> lines=code.length()>1&&(phoneme(code.charAt(1))||tone(code.charAt(1)))
                 ?pairs.getOrDefault(pair(firstSound,code.charAt(1)),Collections.emptyList())
                 :buckets.getOrDefault(firstSound,Collections.emptyList());
         for(String line:lines){
