@@ -438,10 +438,18 @@ public class OrbitIME extends InputMethodService {
             String out=caps?word.toUpperCase(Locale.US):word;
             if(!caps&&Character.isUpperCase(english.charAt(0)))out=Character.toUpperCase(out.charAt(0))+out.substring(1);
             InputConnection ic=getCurrentInputConnection();
-            if(play&&draft.startsWith(english,cursor-english.length())){
+            CharSequence before=play||ic==null?null:ic.getTextBeforeCursor(english.length(),0);
+            CharSequence selected=play||ic==null?null:ic.getSelectedText(0);
+            boolean changed=play?!draft.startsWith(english,cursor-english.length()):
+                    (selected!=null&&selected.length()>0)||(before!=null&&!english.contentEquals(before));
+            if(changed){
+                clearCandidates();board.leaveCandidates();hint="輸入位置已變更，請重新輸入字首";
+                refresh();return false;
+            }
+            if(play){
                 draft=draft.substring(0,cursor-english.length())+draft.substring(cursor);
                 cursor-=english.length();emit(out);
-            }else if(!play&&ic!=null&&english.equals(String.valueOf(ic.getTextBeforeCursor(english.length(),0)))){
+            }else if(before!=null){
                 ic.beginBatchEdit();
                 try{
                     if(!ic.deleteSurroundingText(english.length(),0)){hint="無法替換，請重試";refresh();return false;}

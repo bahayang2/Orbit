@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="tw.local.orbitphone" android:versionCode="226" android:versionName="23.5">
+    package="tw.local.orbitphone" android:versionCode="227" android:versionName="23.6">
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-feature android:name="android.hardware.microphone" android:required="false"/>
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
