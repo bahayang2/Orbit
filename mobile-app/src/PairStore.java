@@ -118,11 +118,23 @@ public final class PairStore {
         }
     }
     private static JSONArray entries(Context c){
-        String raw=prefs(c).getString(LIST,null);
-        if(raw==null)raw=migrate(c);
-        if(raw==null)return new JSONArray();
-        try{return new JSONArray(raw);}
-        catch(JSONException corrupt){return new JSONArray();}
+        try{
+            String raw=prefs(c).getString(LIST,null);
+            if(raw==null){
+                raw=migrate(c);
+                if(raw==null)return prefs(c).contains("sealed")?null:new JSONArray();
+            }
+            JSONArray saved=new JSONArray(raw);
+            for(int i=0;i<saved.length();i++){
+                JSONObject entry=saved.getJSONObject(i);
+                if(!(entry.opt("id") instanceof String)||entry.getString("id").isEmpty()||
+                        !(entry.opt("name") instanceof String)||!(entry.opt("host") instanceof String))return null;
+            }
+            return saved;
+        }catch(JSONException|ClassCastException corrupt){return null;}
+    }
+    static boolean readable(Context c){
+        return entries(c)!=null;
     }
     private static String migrate(Context c){
         String sealed=prefs(c).getString("sealed",null),host=prefs(c).getString("host",null);
@@ -139,6 +151,7 @@ public final class PairStore {
     public static List<Pair> list(Context c){
         JSONArray entries=entries(c);
         List<Pair> result=new ArrayList<>();
+        if(entries==null)return result;
         for(int i=0;i<entries.length();i++){
             try{result.add(new Pair(entries.getJSONObject(i)));}
             catch(JSONException skipped){}
@@ -158,10 +171,11 @@ public final class PairStore {
         return false;
     }
     public static String add(Context c,String name,String host,String secret){
+        JSONArray entries=entries(c),updated=new JSONArray();
+        if(entries==null)return null;
         String sealed;
         try{sealed=seal(c,secret,false);}
         catch(GeneralSecurityException|IOException|RuntimeException e){return null;}
-        JSONArray entries=entries(c),updated=new JSONArray();
         String id=null;
         for(int i=0;i<entries.length();i++){
             JSONObject entry=entries.optJSONObject(i);
@@ -191,6 +205,7 @@ public final class PairStore {
     }
     private static String entry(Context c,String id,String field){
         JSONArray entries=entries(c);
+        if(entries==null)return null;
         for(int i=0;i<entries.length();i++){
             JSONObject entry=entries.optJSONObject(i);
             if(entry!=null&&id.equals(entry.optString("id")))
@@ -200,6 +215,7 @@ public final class PairStore {
     }
     public static boolean updateHost(Context c,String id,String host){
         JSONArray entries=entries(c);
+        if(entries==null)return false;
         for(int i=0;i<entries.length();i++){
             JSONObject entry=entries.optJSONObject(i);
             if(entry!=null&&id.equals(entry.optString("id"))){
@@ -212,6 +228,7 @@ public final class PairStore {
     }
     public static boolean remove(Context c,String id){
         JSONArray entries=entries(c),kept=new JSONArray();
+        if(entries==null)return false;
         String first=null;
         for(int i=0;i<entries.length();i++){
             JSONObject entry=entries.optJSONObject(i);

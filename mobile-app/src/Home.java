@@ -189,7 +189,10 @@ public final class Home extends Activity {
             checkTarget();
         }else welcome("已解除此手機的配對");
     }
+    private boolean pairListUnavailable;
     private void reload(){
+        pairListUnavailable=!PairStore.readable(this);
+        if(pairListUnavailable)welcome("無法讀取配對清單，已停止寫入。請重啟再試，勿清除資料。");
         pairs=PairStore.list(this);
         tvId=pairs.isEmpty()?null:PairStore.active(this);
         secret=address=null;
@@ -305,7 +308,7 @@ public final class Home extends Activity {
         forget.setEnabled(!sending&&!joining);
         send.setText(linked?"傳送至 "+nameOf(tvId):"送到電視");
         scan.setText(linked?"新增電視":"掃描 QR Code");
-        scan.setEnabled(!joining&&!sending);
+        scan.setEnabled(!pairListUnavailable&&!joining&&!sending);
         boolean ready=linked&&foreground&&!joining&&token!=null;
         boolean editing=!pending.isEmpty();
         for(Button button:edits)button.setEnabled(ready&&(!sending||editing)&&pending.size()<12);
