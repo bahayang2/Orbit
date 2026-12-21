@@ -15,6 +15,10 @@ import android.os.SystemClock;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.util.ArrayList;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.function.BiConsumer;
@@ -41,14 +45,19 @@ public class SpeechInput {
         }
     }
     private static final Executor WORKER=Executors.newSingleThreadExecutor();
-    private final Executor worker;
+    private static final Executor NETWORK=new ThreadPoolExecutor(2,2,0,TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(2));
+    private final Executor worker,network;
     private final Context context;
     private final Handler main=new Handler(Looper.getMainLooper());
     private Session current;
     private boolean searchField;
 
-    public SpeechInput(Context context){this(context,WORKER);}
-    SpeechInput(Context context,Executor worker){this.context=context;this.worker=worker;}
+    public SpeechInput(Context context){this(context,WORKER,NETWORK);}
+    SpeechInput(Context context,Executor worker){this(context,worker,worker);}
+    SpeechInput(Context context,Executor worker,Executor network){
+        this.context=context;this.worker=worker;this.network=network;
+    }
     public void setSearchField(boolean search){searchField=search;}
     public boolean active(){return current!=null;}
     public boolean finishing(){return current!=null&&current.stopped;}
@@ -214,8 +223,15 @@ public class SpeechInput {
                 if(current!=this)return;
                 arm(50000,"語音辨識逾時，請重試。");
                 status.accept("正在辨識語音…");
-                worker.execute(()->recognize(access,pcm));
+                dispatch(()->recognize(access,pcm));
             });
+        }
+        void dispatch(Runnable task){
+            try{network.execute(task);}
+            catch(RejectedExecutionException busy){
+                if(original!=null)done(original,"潤稿服務忙碌，已保留原始轉寫。");
+                else done(null,"辨識服務忙碌，請稍後再試。");
+            }
         }
         void recognize(VoiceProfile.Access access,Pcm pcm){
             if(cancelled)return;
@@ -232,7 +248,7 @@ public class SpeechInput {
             original=raw;
             arm(30000,"潤稿逾時，");
             status.accept("正在 AI 潤稿…");
-            worker.execute(()->{
+            dispatch(()->{
                 if(cancelled)return;
                 try{done(api.polish(access,raw),"");}
                 catch(IOException|JSONException|RuntimeException e){done(raw,error("潤稿",e)+"已保留原始轉寫。");}
