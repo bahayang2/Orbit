@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="tw.local.orbitime" android:versionCode="220" android:versionName="22.9">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="tw.local.orbitime" android:versionCode="222" android:versionName="23.1">
  <uses-permission android:name="android.permission.RECORD_AUDIO"/>
  <uses-feature android:name="android.hardware.microphone" android:required="false"/>
  <uses-permission android:name="android.permission.INTERNET"/>
@@ -11,7 +11,7 @@
    <intent-filter><action android:name="android.view.InputMethod"/></intent-filter>
    <meta-data android:name="android.view.im" android:resource="@xml/method"/>
   </service>
-  <activity android:name="tw.local.orbitphone.VoiceSetup" android:exported="false"/>
+  <activity android:name=".TvVoiceSetup" android:exported="false"/>
   <activity android:name=".Customize" android:exported="false"/>
   <activity android:name=".PairScreen" android:exported="false" android:excludeFromRecents="true"/>
   <activity android:name=".Home" android:exported="true" android:windowSoftInputMode="adjustResize">

@@ -3,6 +3,7 @@
 
 import argparse
 from contextlib import closing
+from ipaddress import IPv4Address
 import json
 import os
 from pathlib import Path
@@ -54,6 +55,10 @@ def endpoint(config, field, suffix):
         host = url.hostname or ""
         port = url.port
         dns_name = host[:-1] if host.endswith(".") else host
+        # java.net.URI treats a multi-label name with a numeric-leading
+        # final label as an IPv4 address, not a DNS name.
+        if ":" not in host and "." in dns_name and dns_name.rsplit(".", 1)[1][:1].isdigit():
+            IPv4Address(host)
         if (
             url.scheme != "https"
             or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value)
@@ -63,7 +68,7 @@ def endpoint(config, field, suffix):
                                             for label in dns_name.split(".")))
             or port == 0
             or not re.fullmatch(r"(?:[A-Za-z0-9._~!$&'()*+,;=:@/-]|%[0-9a-fA-F]{2})*", url.path)
-            or any(unquote(part) in (".", "..") for part in url.path.split("/"))
+            or any(part in (".", "..") for part in unquote(url.path).split("/"))
         ):
             raise ValueError
     except ValueError:
@@ -78,13 +83,16 @@ def endpoint(config, field, suffix):
     authority = f"[{host}]" if ":" in host else host
     if port not in (None, 443):
         authority += f":{port}"
-    return urlunsplit(("https", authority, path, "", ""))
+    result = urlunsplit(("https", authority, path, "", ""))
+    if len(result) > 2048:
+        raise ExportError(f"{field} 完整端點不可超過 2048 字元。")
+    return result
 
 
 def model(config, field):
     value = config.get(field)
-    if not isinstance(value, str) or not value.strip() or any(ord(c) < 32 or ord(c) == 127 for c in value.strip()):
-        raise ExportError(f"{field} 必須是非空的模型名稱。")
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9._:/@+-]{1,256}", value.strip()):
+        raise ExportError(f"{field} 模型名稱格式不符或超過 256 字元。")
     return value.strip()
 
 

@@ -33,6 +33,13 @@ final class Board extends ViewGroup {
     private float anchor=-1, step, left, right, top, padStart;
     private float headerHeight, candidateHeight;
     private boolean phone, fourRows, focusVisible=true;
+    boolean phoneLayout(){return phone;}
+    private boolean voiceComplete;
+    private final Runnable hideComplete=()->{voiceComplete=false;invalidate();};
+    void showVoiceComplete(){
+        removeCallbacks(hideComplete);
+        voiceComplete=true;postDelayed(hideComplete,1800);
+    }
     private int numberRows, letterStart=1, bottomRow=5;
     private int pressedRow=-1, pressedCol=-1, hitRow=-1, hitCol=-1;
     static final class Key {
@@ -403,9 +410,14 @@ final class Board extends ViewGroup {
                     else if(RemoteVoiceKey.isMax1()&&ime.voiceField())help="按住遙控器麥克風鍵說話";
                     else help=ime.symbols?"符號與數字":ime.zh?"繁體中文  ·  大千注音":"English  ·  QWERTY";
                 }
-                text(c,help,mid,head,step*.365f,mid*.94f,sub,true);
-                text(c,"長按返回  刪除",left+step*1.28f,head,step*.30f,step*2.56f,sub,false);
-                text(c,"長按 OK  "+ime.holdLabel(),right-step*1.54f,head,step*.30f,step*3.12f,sub,false);
+                if(ime.voiceActive()){
+                    text(c,help,mid,head,step*.39f,mid*1.44f,accent,true);
+                    text(c,"返回 取消",right-step*1.28f,head,step*.30f,step*2.56f,sub,false);
+                }else{
+                    text(c,help,mid,head,step*.365f,mid*.94f,sub,true);
+                    text(c,"長按返回  刪除",left+step*1.28f,head,step*.30f,step*2.56f,sub,false);
+                    text(c,voiceComplete?"語音已完成":"長按 OK  "+ime.holdLabel(),right-step*1.54f,head,step*.30f,step*3.12f,sub,false);
+                }
             }else{
                 String reading=ime.readingLabel();
                 float w=getWidth()*.18f;
@@ -603,7 +615,7 @@ final class Board extends ViewGroup {
                 pressedRow=hitRow;pressedCol=hitCol;
                 swiping=phone&&hitRow==0&&ime.pages()>1;startX=x;startY=y;
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                if(hitRow>0&&v.equals("語音")){voiceTouch=true;ime.beginVoice();}
+                if(hitRow>0&&v.equals("語音")&&!ime.polishing()){voiceTouch=true;ime.beginVoice();}
             }
         }else if(action==MotionEvent.ACTION_MOVE||action==MotionEvent.ACTION_UP){
             if(Math.abs(y-startY)>step*.7f)swiping=false;

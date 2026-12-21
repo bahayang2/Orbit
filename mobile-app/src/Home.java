@@ -23,7 +23,7 @@ public final class Home extends Activity {
     private String draftApp,draftTv;
     private android.app.AlertDialog confirmation;
     private int generation,bytes;
-    private boolean foreground,sending,joining,privateDestination;
+    private boolean foreground,sending,joining,privateDestination,voiceHeld;
     private TextView status,count,notice,voiceStatus;
     private LinearLayout input;
     private EditText draft;
@@ -91,16 +91,28 @@ public final class Home extends Activity {
             return false;
         });
         ui.add(input,draft,0);
-        voice=ui.button("按住語音輸入",false,v->{if(speech.active())speech.stop();else beginVoice();});
+        voice=ui.button("按住語音輸入",false,v->{
+            if(speech.polishing())speech.useOriginal();
+            else if(speech.active())speech.stop();
+            else beginVoice();
+        });
         voice.setOnTouchListener((v,event)->{
-            switch(event.getActionMasked()){
-                case MotionEvent.ACTION_DOWN:
-                    v.getParent().requestDisallowInterceptTouchEvent(true);v.setPressed(true);beginVoice();break;
-                case MotionEvent.ACTION_UP:v.setPressed(false);speech.stop();break;
-                case MotionEvent.ACTION_CANCEL:case MotionEvent.ACTION_POINTER_DOWN:
-                    v.setPressed(false);
-                    if(speech.active()){speech.cancel();showVoiceStatus("已取消語音輸入。");}
-                    break;
+            int action=event.getActionMasked();
+            if(action==MotionEvent.ACTION_DOWN){
+                if(speech.finishing()){
+                    if(speech.polishing())speech.useOriginal();
+                    return true;
+                }
+                v.getParent().requestDisallowInterceptTouchEvent(true);
+                voiceHeld=true;v.setPressed(true);beginVoice();
+            }else if(voiceHeld){
+                boolean cancel=action==MotionEvent.ACTION_CANCEL||action==MotionEvent.ACTION_POINTER_DOWN||
+                    !stayedInside(v,event);
+                if(cancel||action==MotionEvent.ACTION_UP){
+                    voiceHeld=false;v.setPressed(false);
+                    if(!cancel)speech.stop();
+                    else if(speech.active()){speech.cancel();showVoiceStatus("已取消語音輸入。");}
+                }
             }
             return true;
         });
@@ -244,6 +256,16 @@ public final class Home extends Activity {
         notice.setText("手機和電視請連到同一個網路。\n\n在電視開啟「星環注音 TV」，選擇「手機輸入」，再用手機掃描畫面上的 QR Code。");
         refresh();
     }
+    private static boolean stayedInside(View button,MotionEvent event){
+        // A single batched move can include both leaving and re-entering the button.
+        int history=event.getHistorySize();
+        for(int i=0;i<=history;i++){
+            float x=i==history?event.getX():event.getHistoricalX(i);
+            float y=i==history?event.getY():event.getHistoricalY(i);
+            if(x<0||y<0||x>=button.getWidth()||y>=button.getHeight())return false;
+        }
+        return true;
+    }
     private void beginVoice(){
         if(!foreground||secret==null||sending||joining||privateDestination||speech.active())return;
         int start=draft.getSelectionStart(),end=draft.getSelectionEnd();
@@ -266,7 +288,12 @@ public final class Home extends Activity {
             showVoiceStatus(notice+"已加入草稿；確認後再傳送至電視。");
         });
     }
-    private void showVoiceStatus(String message){voiceStatus.setText(message);refresh();}
+    private void showVoiceStatus(String message){
+        boolean meter=message.contains("dBFS");
+        voiceStatus.setAccessibilityLiveRegion(meter?View.ACCESSIBILITY_LIVE_REGION_NONE:View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        voiceStatus.setText(message);
+        if(!meter)refresh();
+    }
     private void refresh(){
         boolean linked=secret!=null;
         input.setVisibility(linked?View.VISIBLE:View.GONE);
@@ -284,7 +311,8 @@ public final class Home extends Activity {
         for(Button button:edits)button.setEnabled(ready&&(!sending||editing)&&pending.size()<12);
         send.setEnabled(ready&&!sending&&!speech.active()&&bytes>0&&bytes<=LIMIT);
         voice.setEnabled(linked&&foreground&&!joining&&!sending&&!privateDestination);
-        voice.setText(speech.finishing()?"正在處理…":speech.active()?"放開後轉寫":"按住語音輸入");
+        voice.setText(speech.polishing()?"使用原文，跳過潤稿":speech.finishing()?"正在處理…":
+            speech.active()?"放開轉寫，滑出取消":"按住語音輸入");
         count.setText((bytes>LIMIT?"超出上限  ":"")+bytes+" / "+LIMIT+" 位元組");
         count.setTextColor(bytes>LIMIT?ERROR:MUTED);
     }

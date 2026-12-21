@@ -1,23 +1,32 @@
 package tw.local.orbitphone;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.*;
 import java.io.InputStream;
 
 /** Import through Android's document picker; credentials stay in this app's Keystore. */
-public final class VoiceSetup extends Activity {
+public class VoiceSetup extends Activity {
     private static final int DOCUMENT=1, MIC_REQUEST=2;
     private TextView current,summary,message;
     private EditText sttKey,llmKey;
     private Button save;
     private String pending;
+    private final SpeechInput test=new SpeechInput(this);
+    private AlertDialog diagnostic;
+    private TextView meter;
+    private String status,key,broadcast;
+    private boolean network;
+    private int held=-1,device;
 
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
@@ -29,7 +38,14 @@ public final class VoiceSetup extends Activity {
         root.setPadding(inset,inset,inset,inset);page.addView(root);setContentView(page);
         TextView title=new TextView(this);title.setTextSize(24);title.setText("OpenTypeless 語音輸入設定");root.addView(title);
         current=line(root,"");
-        line(root,SpeechInput.PRIVACY+"\n由使用者按住語音鍵啟動，放開後轉寫與潤稿。");
+        line(root,SpeechInput.PRIVACY);
+        button(root,modeTitle(),v->selectMode((Button)v));
+        line(root,"自動：搜尋欄只辨識，其他欄位和手機草稿加上潤稿。");
+        button(root,"麥克風診斷 · 僅限本機",v->diagnose(false));
+        button(root,"測試辨識…",v->new AlertDialog.Builder(this)
+            .setTitle("連線測試辨識？")
+            .setMessage(SpeechInput.PRIVACY+"\n測試結果只顯示在此，不會填入輸入框。")
+            .setNegativeButton("取消",null).setPositiveButton("繼續",(d,i)->diagnose(true)).show());
         button(root,"選取匯出的 .orbit-voice.json",v->pick());
         summary=line(root,"");
         sttKey=secret(root,"語音辨識 API 金鑰");llmKey=secret(root,"潤稿 API 金鑰");
@@ -41,11 +57,98 @@ public final class VoiceSetup extends Activity {
         message=line(root,"");message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         refreshCurrent();
     }
+    protected boolean remoteKeys(){return false;}
+    protected boolean microphone(KeyEvent event){return false;}
+    protected SpeechInput.RemoteInput remote(KeyEvent event){return null;}
+    protected void listen(boolean enable){}
+    private void showReading(String text){
+        if(diagnostic==null)return;
+        status=text;
+        meter.setText("麥克風權限："+(SpeechInput.permitted(this)?"已允許":"未允許")+" · 16 kHz · 單聲道\n"+
+            (remoteKeys()?"實體鍵："+key+"　廣播："+broadcast+"\n":"")+text);
+    }
+    protected final void broadcastKey(boolean down){
+        if(diagnostic==null)return;
+        broadcast=down?"按下":"放開";
+        showReading(status);
+        testKey(KeyEvent.KEYCODE_F5,null,down,false);
+    }
+    private void testKey(int code,KeyEvent event,boolean down,boolean cancel){
+        if(!down){
+            if(held!=code||(device!=-1&&event!=null&&device!=event.getDeviceId()))return;
+            held=-1;
+            if(cancel){test.cancel();showReading("已取消。");}else test.stop();
+            return;
+        }
+        if(test.active()||held!=-1)return;
+        held=code;device=event==null?-1:event.getDeviceId();
+        SpeechInput.RemoteInput input=code==KeyEvent.KEYCODE_DPAD_CENTER?null:remote(event);
+        if(network)test.start(input,this::showReading,(text,note)->showReading(note+"辨識結果："+text));
+        else test.monitor(input,this::showReading);
+    }
+    private void diagnose(boolean online){
+        network=online;key=broadcast="未收到";
+        LinearLayout panel=new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        int margin=Math.round(20*getResources().getDisplayMetrics().density);
+        panel.setPadding(margin,margin,margin,0);
+        meter=line(panel,"");
+        Button hold=button(panel,"按住測試系統麥克風",v->{});
+        hold.setOnTouchListener((v,e)->{
+            int action=e.getActionMasked();
+            boolean cancel=action==MotionEvent.ACTION_CANCEL||e.getPointerCount()!=1||
+                e.getX()<0||e.getX()>=v.getWidth()||e.getY()<0||e.getY()>=v.getHeight();
+            if(cancel||action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_UP){
+                boolean down=!cancel&&action==MotionEvent.ACTION_DOWN;
+                v.setPressed(down);
+                testKey(KeyEvent.KEYCODE_DPAD_CENTER,null,down,cancel);
+            }
+            return true;
+        });
+        hold.setOnKeyListener((v,k,e)->{
+            if(k!=KeyEvent.KEYCODE_DPAD_CENTER&&k!=KeyEvent.KEYCODE_ENTER)return false;
+            if(e.getRepeatCount()==0)testKey(KeyEvent.KEYCODE_DPAD_CENTER,e,e.getAction()==KeyEvent.ACTION_DOWN,e.isCanceled());
+            return true;
+        });
+        diagnostic=new AlertDialog.Builder(this).setTitle(online?"連線測試辨識":"本機麥克風診斷 · 不上傳")
+            .setView(panel).setNegativeButton("關閉",null).create();
+        diagnostic.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        diagnostic.setOnKeyListener((d,k,e)->{
+            if(!microphone(e))return false;
+            if(e.getRepeatCount()==0){
+                key=KeyEvent.keyCodeToString(k).replace("KEYCODE_","");
+                showReading(status);
+                testKey(k,e,e.getAction()==KeyEvent.ACTION_DOWN,e.isCanceled());
+            }
+            return true;
+        });
+        diagnostic.setOnDismissListener(d->closeTest());
+        diagnostic.show();
+        showReading((remoteKeys()?"按住遙控器麥克風鍵，或使用下方按鈕。":"按住下方按鈕說話。")+
+            (online?"\n放開後送出辨識。":"\n最多測試 30 秒，放開結束。"));
+        listen(true);
+    }
+    private void closeTest(){
+        if(diagnostic==null)return;
+        listen(false);test.cancel();held=-1;
+        AlertDialog old=diagnostic;diagnostic=null;
+        old.setOnDismissListener(null);old.dismiss();
+    }
+    @Override protected void onPause(){closeTest();super.onPause();}
+    private String modeTitle(){return "語音模式："+SpeechInput.Mode.read(this).label;}
+    private void selectMode(Button button){
+        SpeechInput.Mode[] modes=SpeechInput.Mode.values();
+        String[] options={"自動 · 依輸入欄位決定","快速辨識 · 直接使用原文","智慧潤稿 · 一律加上 AI 潤稿"};
+        new AlertDialog.Builder(this).setTitle("語音模式")
+            .setSingleChoiceItems(options,SpeechInput.Mode.read(this).ordinal(),(dialog,i)->{
+                modes[i].save(this);button.setText(modeTitle());dialog.dismiss();
+            }).setNegativeButton("取消",null).show();
+    }
     private void refreshCurrent(){
         try{
             VoiceProfile.Access access=VoiceProfile.load(this);
             current.setText(access==null?"尚未匯入語音設定。":"現用："+access.profile.sttModel+" → "+access.profile.llmModel);
-        }catch(Exception unreadable){current.setText("無法讀取現有設定，請重新匯入。");}
+        }catch(Exception unreadable){current.setText(VoiceProfile.readError(unreadable));}
     }
     private TextView line(LinearLayout root,String text){
         TextView view=new TextView(this);view.setTextSize(16);view.setText(text);root.addView(view);return view;

@@ -215,8 +215,13 @@ public class OrbitIME extends InputMethodService {
         return sessionActive&&info!=null&&(info.inputType&InputType.TYPE_MASK_CLASS)==InputType.TYPE_CLASS_TEXT
             &&!privateEditor(info);
     }
-    String voiceLabel(){return speech.finishing()?"處理中":speech.active()?"錄音中":"語音";}
-    private void voiceStatus(String message){hint=message;refresh();}
+    String voiceLabel(){return speech.polishing()?"用原文":speech.finishing()?"處理中":speech.active()?"錄音中":"語音";}
+    boolean voiceActive(){return speech.active();}
+    boolean polishing(){return speech.polishing();}
+    private void voiceStatus(String message){
+        hint=speech.polishing()?message+(board!=null&&board.phoneLayout()?" 點「用原文」跳過":" 按 OK 使用原文"):message;
+        if(speech.active()&&board!=null)board.invalidate();else refresh();
+    }
     private void detachMic(){
         if(remoteMic!=null){unregisterReceiver(remoteMic);remoteMic=null;}
         voiceKey=-1;voiceDown=null;
@@ -234,7 +239,7 @@ public class OrbitIME extends InputMethodService {
         if(event!=null&&event.isCanceled())cancelVoice();else finishVoice();
         return true;
     }
-    void finishVoice(){speech.stop();}
+    void finishVoice(){if(speech.polishing())speech.useOriginal();else speech.stop();}
     void cancelVoice(){if(speech.active()){speech.cancel();voiceStatus("已取消語音輸入");}}
     void beginVoice(){beginVoice(-1,null,false);}
     private void beginVoice(int key,KeyEvent event,boolean physical){
@@ -243,7 +248,9 @@ public class OrbitIME extends InputMethodService {
         EditorInfo editor=getCurrentInputEditorInfo();
         InputConnection target=getCurrentInputConnection();
         if(target==null)return;
+        if(choices.length>0){board.leaveCandidates();clearCandidates();refresh();}
         voiceKey=key;voiceDown=event==null?null:new KeyEvent(event);
+        speech.setSearchField(editor!=null&&(editor.imeOptions&EditorInfo.IME_MASK_ACTION)==EditorInfo.IME_ACTION_SEARCH);
         speech.start(physical?new RemoteMicrophone(this,event):null,this::voiceStatus,(text,notice)->{
             if(!isInputViewShown()||!voiceField())return;
             if(editor!=getCurrentInputEditorInfo()||target!=getCurrentInputConnection()||!code.isEmpty()){
@@ -251,7 +258,8 @@ public class OrbitIME extends InputMethodService {
             }
             boolean inserted=(!play||draft.length()+text.length()<=65536)&&emit(text);
             if(inserted){board.leaveCandidates();clearCandidates();}
-            voiceStatus(inserted?notice:"無法插入語音文字，請重試。");
+            if(inserted&&notice.isEmpty()&&RemoteVoiceKey.isMax1())board.showVoiceComplete();
+            voiceStatus(inserted?(notice.isEmpty()&&!RemoteVoiceKey.isMax1()?"已完成語音輸入":notice):"無法插入語音文字，請重試。");
         });
     }
     private String describeEditor(EditorInfo info){
@@ -599,6 +607,9 @@ public class OrbitIME extends InputMethodService {
             return true;
         }
         if(k==voiceKey)return true;
+        if(confirm(k)&&speech.polishing()&&n==0){
+            held.put(k,true);speech.useOriginal();return true;
+        }
         if(confirm(k)&&!confirming&&!board.expanded&&board.key().equals("語音")){
             if(n==0&&!speech.active()){stopMove();beginVoice(k,event,false);}
             return true;

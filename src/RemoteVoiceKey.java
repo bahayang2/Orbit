@@ -15,7 +15,7 @@ import java.util.Set;
 /** A remote may deliver both a physical key and a protected system broadcast. */
 final class RemoteVoiceKey extends BroadcastReceiver {
     private static final int DICTATE=319; // KeyEvent.KEYCODE_DICTATE, newer than compile SDK 30.
-    private static final String DOWN="com.dangbei.voicekey.down", UP="com.dangbei.voicekey.up";
+    static final String DOWN="com.dangbei.voicekey.down", UP="com.dangbei.voicekey.up";
     private static final String SYSTEM_KEY_PERMISSION="android.permission.INJECT_EVENTS";
     private static final String CUSTOM="remoteVoiceKeys";
     private final OrbitIME ime;
@@ -54,6 +54,9 @@ final class RemoteVoiceKey extends BroadcastReceiver {
     }
 
     boolean matches(KeyEvent event){
+        return matches(event,custom);
+    }
+    static boolean matches(KeyEvent event,Set<String> custom){
         int key=event.getKeyCode();
         if(key==KeyEvent.KEYCODE_VOICE_ASSIST||key==KeyEvent.KEYCODE_ASSIST||key==DICTATE)return true;
         if(!custom.isEmpty()){
@@ -71,13 +74,16 @@ final class RemoteVoiceKey extends BroadcastReceiver {
     static RemoteVoiceKey listen(OrbitIME ime){
         if(!ime.voiceField())return null;
         RemoteVoiceKey key=new RemoteVoiceKey(ime);
+        register(ime,key);
+        return key;
+    }
+    static void register(Context context,BroadcastReceiver key){
         IntentFilter filter=new IntentFilter(DOWN);
         filter.addAction(UP);
         // The sender is system UID 1000. Require a platform signature permission on Android 11.
         // 4 = Context.RECEIVER_NOT_EXPORTED (API 33+, compiled against SDK 30).
-        if(Build.VERSION.SDK_INT>=33)ime.registerReceiver(key,filter,SYSTEM_KEY_PERMISSION,null,4);
-        else ime.registerReceiver(key,filter,SYSTEM_KEY_PERMISSION,null);
-        return key;
+        if(Build.VERSION.SDK_INT>=33)context.registerReceiver(key,filter,SYSTEM_KEY_PERMISSION,null,4);
+        else context.registerReceiver(key,filter,SYSTEM_KEY_PERMISSION,null);
     }
 
     @Override public void onReceive(Context context,Intent intent){

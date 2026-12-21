@@ -8,7 +8,6 @@ import android.provider.Settings;
 import android.view.*;
 import android.view.inputmethod.*;
 import android.widget.*;
-import tw.local.orbitphone.VoiceSetup;
 
 public class Home extends Activity {
     private Button enable,choose,trial;
@@ -114,7 +113,7 @@ public class Home extends Activity {
             options.setText(more?"收合輸入法設定":"其他輸入法設定");if(more)choose.requestFocus();});
         root.addView(options);
         Button voice=new Button(this);voice.setAllCaps(false);voice.setText("語音輸入設定");
-        voice.setOnClickListener(v->startActivity(new Intent(this,VoiceSetup.class)));
+        voice.setOnClickListener(v->startActivity(new Intent(this,TvVoiceSetup.class)));
         root.addView(voice);
         root.addView(line(compact?"點按候選字選詞；選錯可按「重選」。按「符號」切換標點與符號。":"空白鍵選第一個候選，選錯可按「重選」。短按返回取消，長按返回刪一字。",compact?14:16,0xff9cb4d6));
         page.addView(root,new ScrollView.LayoutParams(-1,-2));

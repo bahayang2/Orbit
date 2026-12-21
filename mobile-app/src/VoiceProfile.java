@@ -21,7 +21,8 @@ final class VoiceProfile {
         llm=endpoint(obj,"llm_url","/chat/completions");
         sttModel=bounded(obj,"stt_model",256);
         llmModel=bounded(obj,"llm_model",256);
-        if(!sttModel.matches("[A-Za-z0-9._:/@+-]+")||!llmModel.matches("[A-Za-z0-9._:/@+-]+"))
+        if(!sttModel.matches("[A-Za-z0-9._:/@+-]+")||!llmModel.matches("[A-Za-z0-9._:/@+-]+")||
+                llmModel.startsWith("glm-"))
             throw new JSONException("模型名稱格式不符");
         language=obj.getString("language");
         if(!language.isEmpty()&&!language.matches("[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?"))throw new JSONException("語言格式不符");
@@ -40,9 +41,21 @@ final class VoiceProfile {
         URI uri;
         try{uri=URI.create(bounded(obj,key,2048));}
         catch(IllegalArgumentException bad){throw new JSONException("模型端點不是有效網址");}
-        if(!"https".equalsIgnoreCase(uri.getScheme())||uri.getHost()==null||uri.getRawUserInfo()!=null||
-                uri.getRawQuery()!=null||uri.getRawFragment()!=null||uri.getPort()>65535||
-                !uri.getPath().endsWith(suffix)||uri.getPath().contains("/../")||uri.getPath().contains("/./"))
+        String host=uri.getHost();
+        if(!"https".equalsIgnoreCase(uri.getScheme())||host==null||uri.getRawUserInfo()!=null||
+                uri.getRawQuery()!=null||uri.getRawFragment()!=null||uri.getPort()==0||uri.getPort()>65535||
+                uri.getRawAuthority().endsWith(":")||host.contains("%")||
+                ("llm_url".equals(key)&&("api.openai.com".equalsIgnoreCase(host)||"api.openai.com.".equalsIgnoreCase(host))))
+            throw new JSONException("只接受有效的 HTTPS 模型端點");
+        for(String label:host.split("\\."))
+            if(!host.startsWith("[")&&label.length()>63)throw new JSONException("模型端點主機名稱過長");
+        // Full chat URLs in v1 exports retain trailing slashes. Validate the
+        // route without them, but send requests to the exact supplied URL.
+        String path=uri.getRawPath();
+        int end=path.length();
+        while(end>0&&path.charAt(end-1)=='/')end--;
+        if(!path.matches("[\\x21-\\x7e]+")||!path.substring(0,end).endsWith(suffix)||
+                uri.getPath().contains("/../")||uri.getPath().contains("/./"))
             throw new JSONException("只接受有效的 HTTPS 模型端點");
         return uri;
     }
@@ -61,6 +74,13 @@ final class VoiceProfile {
     static Access load(Context context)throws JSONException,GeneralSecurityException,IOException {
         String sealed=context.getSharedPreferences(STORE,0).getString("profile",null);
         return sealed==null?null:new Access(new JSONObject(PairStore.openVoice(sealed)));
+    }
+    static String readError(Exception failure){
+        if(failure instanceof JSONException)
+            return "語音設定格式不相容，請檢查原始設定檔。";
+        if(failure instanceof GeneralSecurityException||failure instanceof java.security.ProviderException||failure instanceof IOException)
+            return "語音設定仍在，無法解密。請重啟裝置再試，勿清除資料。";
+        return "無法讀取語音設定，請解鎖裝置後再試。";
     }
     static void save(Context context,String raw,String sttKey,String llmKey)throws JSONException,GeneralSecurityException,IOException {
         JSONObject value=new JSONObject().put("profile",raw).put("stt_key",token(sttKey)).put("llm_key",token(llmKey));

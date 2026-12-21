@@ -42,13 +42,13 @@ final class VoiceApi {
             try(InputStream in=conn.getInputStream()){return reply.read(bounded(in));}
         }finally{conn.disconnect();setConnection(null);}
     }
-    String recognize(VoiceProfile.Access access,byte[] pcm)throws IOException,JSONException {
+    String recognize(VoiceProfile.Access access,SpeechInput.Pcm pcm)throws IOException,JSONException {
         VoiceProfile profile=access.profile;
         String boundary="orbit-"+UUID.randomUUID();
-        byte[][] parts=multipart(profile,boundary,pcm.length);
+        byte[][] parts=multipart(profile,boundary,pcm.size());
         return post(profile.stt,access.sttKey,"multipart/form-data; boundary="+boundary,
-            parts[0].length+parts[1].length+pcm.length+parts[2].length,out->{
-                out.write(parts[0]);out.write(parts[1]);out.write(pcm);out.write(parts[2]);
+            parts[0].length+parts[1].length+pcm.size()+parts[2].length,out->{
+                out.write(parts[0]);out.write(parts[1]);pcm.writeTo(out);out.write(parts[2]);
             },in->{
                 JSONObject result=new JSONObject(readText(in));
                 if(!result.isNull("error"))throw new IOException("STT error response");
