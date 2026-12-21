@@ -12,12 +12,16 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 final class VoiceApi {
     static final int RATE=16000, LIMIT=65536;
     private static final int MAX_REPLY=2*1024*1024;
+    private static final java.util.concurrent.Executor disconnects=
+            java.util.concurrent.Executors.newSingleThreadExecutor(r->new Thread(r,"OrbitVoiceClose"));
     private HttpsURLConnection connection;
     private volatile boolean cancelled;
 
     synchronized void cancel(){
+        if(cancelled)return;
         cancelled=true;
-        if(connection!=null)connection.disconnect();
+        HttpsURLConnection pending=connection;
+        if(pending!=null)disconnects.execute(pending::disconnect);
     }
     private synchronized void setConnection(HttpsURLConnection next)throws IOException {
         if(cancelled&&next!=null)throw new InterruptedIOException();
