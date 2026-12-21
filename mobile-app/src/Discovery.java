@@ -48,17 +48,25 @@ public final class Discovery {
         return find(key,InetAddress.getByName("255.255.255.255"));
     }
     static String find(String key,InetAddress destination)throws IOException,GeneralSecurityException{
+        try(DatagramSocket socket=new DatagramSocket()){
+            socket.setBroadcast(true);
+            return find(key,destination,socket);
+        }
+    }
+    static String find(String key,InetAddress destination,DatagramSocket socket)throws IOException,GeneralSecurityException{
         byte[] nonce=Wire.token().getBytes(US_ASCII);
         byte[] packet=query(key,nonce);
         byte[] expected=tag(key,"OrbitHere1",nonce);
-        try(DatagramSocket socket=new DatagramSocket()){
-            socket.setBroadcast(true);
-            socket.send(new DatagramPacket(packet,packet.length,destination,Wire.PORT));
-            long end=System.nanoTime()+800000000L;
+        DatagramPacket request=new DatagramPacket(packet,packet.length,destination,Wire.PORT);
+        long start=System.nanoTime();
+        for(int attempt=1;attempt<=2;attempt++){
+            long end=start+attempt*400000000L;
+            if(System.nanoTime()>=end)continue;
+            socket.send(request);
             while(System.nanoTime()<end){
                 DatagramPacket p=new DatagramPacket(new byte[33],33);
-                socket.setSoTimeout((int)Math.max(1,(end-System.nanoTime())/1000000));
-                socket.receive(p);
+                socket.setSoTimeout((int)Math.max(1,(end-System.nanoTime()+999999)/1000000));
+                try{socket.receive(p);}catch(SocketTimeoutException lost){break;}
                 if(p.getLength()==32&&p.getAddress().isSiteLocalAddress()&&
                    MessageDigest.isEqual(expected,Arrays.copyOf(p.getData(),32)))
                     return p.getAddress().getHostAddress();
