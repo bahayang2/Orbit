@@ -203,7 +203,6 @@ public class SpeechInput {
             if(cancelled)return;
             if(!local&&access==null){done(null,"請先到「語音輸入設定」匯入 OpenTypeless 設定。");return;}
             int seconds=local?30:access.profile.seconds;
-            main.post(()->{if(current==this)arm((seconds+3)*1000L,"錄音逾時，已取消。");});
             Pcm pcm;
             try{pcm=record(seconds);}
             catch(RemoteMicError e){done(null,e.getMessage());return;}
@@ -296,6 +295,7 @@ public class SpeechInput {
                 if(stopped||cancelled)return null;
                 recorder.startRecording();
                 if(recorder.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException("Mic not recording");
+                main.post(()->{if(current==this)arm((seconds+3)*1000L,"錄音逾時，已取消。");});
                 message(local?"本機測音中，放開結束":remote==null?"正在錄音… 放開後轉寫":
                         input==null?"系統麥克風錄音中，放開後辨識":REMOTE_RECORDING,true);
                 long start=SystemClock.elapsedRealtime(),deadline=start+seconds*1000L,next=start+150;
