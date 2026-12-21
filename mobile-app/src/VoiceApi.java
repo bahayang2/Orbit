@@ -92,10 +92,18 @@ final class VoiceApi {
                 JSONObject parsed=new JSONObject(event);
                 if(!parsed.isNull("error"))throw new IOException("LLM error response");
                 JSONArray choices=parsed.optJSONArray("choices");
-                JSONObject choice=choices==null?null:choices.optJSONObject(0);
-                if(choice==null)continue;
+                if(choices==null)throw new IOException("Invalid LLM choices");
+                if(choices.length()==0)continue;
+                JSONObject choice=choices.optJSONObject(0);
+                if(choice==null)throw new IOException("Invalid LLM choice");
                 JSONObject delta=choice.optJSONObject("delta");
-                if(delta!=null&&delta.opt("content") instanceof String)text.append(delta.getString("content"));
+                if(delta==null&&(!choice.isNull("delta")||choice.isNull("finish_reason")))
+                    throw new IOException("Invalid LLM delta");
+                if(delta!=null&&!delta.isNull("content")){
+                    Object content=delta.opt("content");
+                    if(!(content instanceof String))throw new IOException("Invalid LLM content");
+                    text.append((String)content);
+                }
                 if(text.length()>LIMIT)throw new IOException("LLM reply too long");
                 if(!choice.isNull("finish_reason")){
                     if(choice.getString("finish_reason").equals("stop"))return polishedText(text);
