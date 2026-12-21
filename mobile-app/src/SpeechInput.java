@@ -60,8 +60,10 @@ public class SpeechInput {
         start(null,status,result);
     }
     public interface RemoteInput {
-        /** Null selects the system microphone. Throw if a specific route is mandatory but unavailable. */
+        /** One discovery snapshot. Only resolve() may authorize system routing. */
         AudioDeviceInfo select()throws RemoteMicError;
+        default AudioDeviceInfo resolve(boolean last)throws RemoteMicError{return select();}
+        default String origin(){return "遙控器";}
     }
     public void start(RemoteInput remote,Consumer<String> status,BiConsumer<String,String> result){
         begin(remote,status,result,false);
@@ -125,9 +127,10 @@ public class SpeechInput {
         private double floor=Double.NaN;
         private int voiced,gap;
         private boolean detected;
-        int peak,db=-96;
+        int peak,db=-96,loudest=-96;
         boolean audible(){return detected;}
         private void observe(){
+            loudest=Math.max(loudest,db);
             if(Double.isNaN(floor))floor=db;
             // Track quieter frames quickly, louder ones slowly. Allow speech
             // starting at key-down even if there was no quiet lead-in.
@@ -241,8 +244,9 @@ public class SpeechInput {
             message("正在連接遙控器麥克風…",true);
             // Some BLE remotes expose the input only after the key-down event.
             for(int attempt=0;!cancelled&&!stopped;attempt++){
-                try{return remote.select();}
+                try{return remote.resolve(attempt==8);}
                 catch(RemoteMicError e){
+                    if(cancelled||stopped)return null;
                     if(attempt>=8)throw e;
                     SystemClock.sleep(75);
                 }
@@ -250,17 +254,35 @@ public class SpeechInput {
             return null;
         }
         String report="沒有收到音訊，請按住按鍵再說話。";
-        String reading(AudioRecord recorder,Level level,long elapsed){
-            AudioDeviceInfo actual=recorder.getRoutedDevice();
+        String source(AudioDeviceInfo actual){
             String device=actual==null?"音源待確認":actual.getProductName().toString();
             if(device.length()>16)device=device.substring(0,16);
+            return (remote==null?"系統":remote.origin())+" · "+device;
+        }
+        String reading(AudioRecord recorder,Level level,long elapsed,boolean finished){
+            AudioDeviceInfo actual=recorder.getRoutedDevice();
             AudioRecordingConfiguration config=Build.VERSION.SDK_INT>=29?recorder.getActiveRecordingConfiguration():null;
             String muted=Build.VERSION.SDK_INT<29||config==null?"未知":config.isClientSilenced()?"是":"否";
-            return level.label(elapsed,device)+"\n系統靜音："+muted+" · "+(level.audible()?"有有效聲音":"未偵測到有效聲音");
+            String route=actual==null?"路由未知":"路由 #"+actual.getId();
+            String summary=level.label(elapsed,source(actual))+"\n"+route+" · 系統靜音："+muted;
+            if(!finished)return summary+" · "+(level.audible()?"有有效聲音":"請說話");
+            summary+=" · 最高 "+level.loudest+" dBFS\n";
+            if(!stopped)return summary+"已達上限，未收到放開。請再按住並放開。";
+            if("是".equals(muted))return summary+"系統已靜音，請關閉其他語音服務再試。";
+            if(actual==null)return summary+"無法確認音源，請檢查連線後再試。";
+            if(!level.audible())return summary+"未偵測到有效聲音，請靠近麥克風重試。";
+            if(remote==null)return summary+"系統麥克風已收到有效聲音。";
+            if(remote.origin().startsWith("系統"))
+                return summary+"系統音源有聲，未確認是遙控器。";
+            if(!"否".equals(muted))return summary+"有有效聲音，系統靜音狀態未知。";
+            return summary+("指定".equals(remote.origin())?"按鍵與指定音源測試通過。":"遙控器按鍵與收音測試通過。");
         }
         Pcm record(int seconds)throws IOException {
             AudioDeviceInfo input=selectInput();
-            if(stopped||cancelled)return null;
+            if(stopped||cancelled){
+                if(remote!=null&&!cancelled)throw new RemoteMicError("音源就緒前已放開，未錄音。請按住再試。");
+                return null;
+            }
             int rate=VoiceApi.RATE,maxBytes=rate*2*seconds;
             int min=AudioRecord.getMinBufferSize(rate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
             if(min<=0)throw new IOException("Audio format unavailable");
@@ -292,14 +314,11 @@ public class SpeechInput {
                     level.add(buffer,n);
                     long now=SystemClock.elapsedRealtime();
                     if(now>=next&&local){
-                        report=reading(recorder,level,now-start);
+                        report=reading(recorder,level,now-start,false);
                         message(report,true);next=now+200;
                     }else if(now>=next){
-                        String device=actual==null?"音源待確認":actual.getProductName().toString();
-                        if(device.length()>16)device=device.substring(0,16);
-                        if(input==null)device="系統 · "+device;
                         String tip=now-start>1000&&!level.audible()?"靠近麥克風說話":"放開辨識";
-                        message(level.label(now-start,device)+" · "+tip,true);
+                        message(level.label(now-start,source(actual))+" · "+tip,true);
                         next=now+200;
                     }
                     if(n==0){SystemClock.sleep(10);continue;}
@@ -308,7 +327,7 @@ public class SpeechInput {
                 }
                 if(cancelled)return null;
                 if(local){
-                    report=reading(recorder,level,SystemClock.elapsedRealtime()-start)+"\n本機測試結束，未上傳。";
+                    report=reading(recorder,level,SystemClock.elapsedRealtime()-start,true)+"\n本機測試結束，未上傳。";
                     return null;
                 }
                 if(!releasedBeforeLimit(deadline,received,maxBytes))

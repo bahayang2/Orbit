@@ -1,9 +1,14 @@
 package tw.local.orbitphone;
 
 import android.content.Context;
+import android.os.UserManager;
+import android.security.keystore.KeyPermanentlyInvalidatedException;
+import android.security.keystore.UserNotAuthenticatedException;
 import java.io.IOException;
 import java.net.URI;
 import java.security.GeneralSecurityException;
+import java.security.UnrecoverableKeyException;
+import javax.crypto.AEADBadTagException;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -72,15 +77,29 @@ final class VoiceProfile {
         }
     }
     static Access load(Context context)throws JSONException,GeneralSecurityException,IOException {
+        if(!context.getSystemService(UserManager.class).isUserUnlocked())
+            throw new UserNotAuthenticatedException();
         String sealed=context.getSharedPreferences(STORE,0).getString("profile",null);
         return sealed==null?null:new Access(new JSONObject(PairStore.openVoice(sealed)));
     }
     static String readError(Exception failure){
-        if(failure instanceof JSONException)
-            return "語音設定格式不相容，請檢查原始設定檔。";
+        // Android providers sometimes wrap the actionable cause in a generic exception.
+        Throwable cause=failure;
+        for(int i=0;i<8&&cause!=null;i++,cause=cause.getCause()){
+            if(cause instanceof UserNotAuthenticatedException)
+                return "裝置尚未解鎖，請解鎖後再開啟語音設定。";
+            if(cause instanceof KeyPermanentlyInvalidatedException)
+                return "語音設定的金鑰已失效，請核對原設定檔再重新匯入。";
+            if(cause instanceof AEADBadTagException)
+                return "語音設定驗證失敗，資料或金鑰不符。請保留資料並檢查原設定檔。";
+        }
+        if(failure instanceof UnrecoverableKeyException)
+            return "無法取得原語音金鑰，請先重啟再試，勿清除資料。";
+        if(failure instanceof JSONException||failure instanceof IllegalArgumentException||failure instanceof ClassCastException)
+            return "語音設定格式不相容或已損壞，請檢查原始設定檔。";
         if(failure instanceof GeneralSecurityException||failure instanceof java.security.ProviderException||failure instanceof IOException)
-            return "語音設定仍在，無法解密。請重啟裝置再試，勿清除資料。";
-        return "無法讀取語音設定，請解鎖裝置後再試。";
+            return "語音設定仍在，金鑰服務無法解密。請重啟再試，勿清除資料。";
+        return "無法讀取語音設定，請稍後重試，勿清除資料。";
     }
     static void save(Context context,String raw,String sttKey,String llmKey)throws JSONException,GeneralSecurityException,IOException {
         JSONObject value=new JSONObject().put("profile",raw).put("stt_key",token(sttKey)).put("llm_key",token(llmKey));

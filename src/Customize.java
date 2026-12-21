@@ -101,7 +101,7 @@ public class Customize extends Activity{
                         String name=code==KeyEvent.KEYCODE_UNKNOWN?"掃描碼 "+event.getScanCode():
                                 KeyEvent.keyCodeToString(code).replace("KEYCODE_","");
                         new AlertDialog.Builder(Customize.this).setTitle("指定麥克風鍵？")
-                            .setMessage("在星環鍵盤中按住 "+name+" 會錄音，放開後送往辨識服務。若無對應音源，可能使用系統麥克風。")
+                            .setMessage("在星環鍵盤中按住 "+name+" 會錄音，放開後送往辨識服務。請在「語音輸入設定」確認遙控器音源。")
                             .setNegativeButton("取消",null).setPositiveButton("指定",(d,k)->{
                                 RemoteVoiceKey.save(prefs,binding);decorate(MIC);
                             }).show();

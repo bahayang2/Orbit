@@ -26,7 +26,8 @@ public class VoiceSetup extends Activity {
     private TextView meter;
     private String status,key,broadcast;
     private boolean network;
-    private int held=-1,device;
+    private int held=-1,device,scan;
+    private boolean sawDown,sawUp;
 
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
@@ -41,7 +42,8 @@ public class VoiceSetup extends Activity {
         line(root,SpeechInput.PRIVACY);
         button(root,modeTitle(),v->selectMode((Button)v));
         line(root,"自動：搜尋欄只辨識，其他欄位和手機草稿加上潤稿。");
-        button(root,"麥克風診斷 · 僅限本機",v->diagnose(false));
+        sourceControls(root);
+        button(root,remoteKeys()?"麥克風診斷 · 遙控器相容性測試":"麥克風診斷 · 僅限本機",v->diagnose(false));
         button(root,"測試辨識…",v->new AlertDialog.Builder(this)
             .setTitle("連線測試辨識？")
             .setMessage(SpeechInput.PRIVACY+"\n測試結果只顯示在此，不會填入輸入框。")
@@ -58,14 +60,17 @@ public class VoiceSetup extends Activity {
         refreshCurrent();
     }
     protected boolean remoteKeys(){return false;}
+    protected void sourceControls(LinearLayout root){}
     protected boolean microphone(KeyEvent event){return false;}
+    protected boolean bindable(KeyEvent event){return false;}
     protected SpeechInput.RemoteInput remote(KeyEvent event){return null;}
     protected void listen(boolean enable){}
     private void showReading(String text){
         if(diagnostic==null)return;
         status=text;
+        String edges=(sawDown?"已按下":"待按下")+" → "+(sawUp?"已放開":"待放開");
         meter.setText("麥克風權限："+(SpeechInput.permitted(this)?"已允許":"未允許")+" · 16 kHz · 單聲道\n"+
-            (remoteKeys()?"實體鍵："+key+"　廣播："+broadcast+"\n":"")+text);
+            (remoteKeys()?"實體鍵："+key+"　廣播："+broadcast+"\n"+edges+"\n":"")+text);
     }
     protected final void broadcastKey(boolean down){
         if(diagnostic==null)return;
@@ -76,18 +81,24 @@ public class VoiceSetup extends Activity {
     private void testKey(int code,KeyEvent event,boolean down,boolean cancel){
         if(!down){
             if(held!=code||(device!=-1&&event!=null&&device!=event.getDeviceId()))return;
+            if(code==KeyEvent.KEYCODE_UNKNOWN&&event!=null&&scan!=event.getScanCode())return;
+            sawUp=!cancel;
             held=-1;
-            if(cancel){test.cancel();showReading("已取消。");}else test.stop();
+            if(cancel){test.cancel();showReading("已取消。");}
+            else{test.stop();showReading(status);}
             return;
         }
-        if(test.active()||held!=-1)return;
+        if(test.active()||cancel)return;
+        if(held!=-1&&held!=code)return;
+        sawDown=true;sawUp=false;
+        scan=event==null?0:event.getScanCode();
         held=code;device=event==null?-1:event.getDeviceId();
         SpeechInput.RemoteInput input=code==KeyEvent.KEYCODE_DPAD_CENTER?null:remote(event);
         if(network)test.start(input,this::showReading,(text,note)->showReading(note+"辨識結果："+text));
         else test.monitor(input,this::showReading);
     }
     private void diagnose(boolean online){
-        network=online;key=broadcast="未收到";
+        network=online;key=broadcast="未收到";sawDown=sawUp=false;
         LinearLayout panel=new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         int margin=Math.round(20*getResources().getDisplayMetrics().density);
@@ -110,13 +121,27 @@ public class VoiceSetup extends Activity {
             if(e.getRepeatCount()==0)testKey(KeyEvent.KEYCODE_DPAD_CENTER,e,e.getAction()==KeyEvent.ACTION_DOWN,e.isCanceled());
             return true;
         });
+        ScrollView scroll=new ScrollView(this);
+        scroll.addView(panel);
         diagnostic=new AlertDialog.Builder(this).setTitle(online?"連線測試辨識":"本機麥克風診斷 · 不上傳")
-            .setView(panel).setNegativeButton("關閉",null).create();
+            .setView(scroll).setNegativeButton("關閉",null).create();
         diagnostic.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         diagnostic.setOnKeyListener((d,k,e)->{
-            if(!microphone(e))return false;
+            if(!microphone(e)){
+                if(!online&&remoteKeys()&&held==-1&&!test.active()&&e.getRepeatCount()==0&&bindable(e)){
+                    String label=keyLabel(e)+"（未指定）";
+                    boolean down=e.getAction()==KeyEvent.ACTION_DOWN;
+                    sawDown=down||label.equals(key)&&sawDown;
+                    sawUp=!down&&!e.isCanceled();
+                    key=label;
+                    broadcast="未收到";
+                    showReading("已收到按鍵，未錄音。\n請到「鍵盤設定 → 指定麥克風鍵」綁定。");
+                    return true;
+                }
+                return false;
+            }
             if(e.getRepeatCount()==0){
-                key=KeyEvent.keyCodeToString(k).replace("KEYCODE_","");
+                key=keyLabel(e);
                 showReading(status);
                 testKey(k,e,e.getAction()==KeyEvent.ACTION_DOWN,e.isCanceled());
             }
@@ -124,9 +149,17 @@ public class VoiceSetup extends Activity {
         });
         diagnostic.setOnDismissListener(d->closeTest());
         diagnostic.show();
-        showReading((remoteKeys()?"按住遙控器麥克風鍵，或使用下方按鈕。":"按住下方按鈕說話。")+
-            (online?"\n放開後送出辨識。":"\n最多測試 30 秒，放開結束。"));
+        String steps=remoteKeys()?"1. 按住遙控器麥克風鍵，說話 3 秒。\n2. 放開後確認音源與音量。":"按住下方按鈕說話。";
+        if(remoteKeys()&&!online)steps+="\n若只開啟助手，請改指定其他按鍵。";
+        showReading(steps+(online?"\n放開後送出辨識。":"\n最多測試 30 秒，放開結束。"));
         listen(true);
+    }
+    private static String keyLabel(KeyEvent event){
+        int code=event.getKeyCode();
+        if(code>=KeyEvent.KEYCODE_F1&&code<=KeyEvent.KEYCODE_F12)
+            return "F"+(code-KeyEvent.KEYCODE_F1+1);
+        return code==KeyEvent.KEYCODE_UNKNOWN?"掃描碼 "+event.getScanCode():
+            KeyEvent.keyCodeToString(code).replace("KEYCODE_","");
     }
     private void closeTest(){
         if(diagnostic==null)return;

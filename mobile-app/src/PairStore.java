@@ -97,7 +97,9 @@ public final class PairStore {
         return encrypt(value,key("orbit.voice.v1",true));
     }
     static String openVoice(String value)throws GeneralSecurityException,IOException{
-        return decrypt(value,key("orbit.voice.v1",false));
+        SecretKey wrapping=key("orbit.voice.v1",false);
+        if(wrapping==null)throw new UnrecoverableKeyException("Missing voice key");
+        return decrypt(value,wrapping);
     }
     public static boolean save(Context c,String secret,String host){
         try{
