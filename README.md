@@ -1,4 +1,4 @@
-# 星環注音 TV 23.3
+# 星環注音 TV 23.4
 
 Android 8.0 以上的輸入法，套件名稱為 tw.local.orbitime。已在 Android 11 當貝 MAX1 實測。安裝後開啟「星環注音 TV」，從「啟用鍵盤」允許輸入法，再用「切換輸入法」選擇星環注音 TV。在試打欄按 OK 開啟鍵盤。「鍵盤設定」中的高度、字體大小、焦點顏色、按鍵間距和深淺色可即時預覽，並在下次開啟鍵盤時生效。「恢復預設外觀」不清除學習紀錄。已設為預設時，啟用與切換按鈕收在「其他輸入法設定」。
 
@@ -6,7 +6,7 @@ Android 8.0 以上的輸入法，套件名稱為 tw.local.orbitime。已在 Andr
 
 同一個輸入法安裝在觸控手機時，會自動改用觸控版面：數字九宮格移到鍵盤最上方（直向為 123、456、789、.0- 四列並壓縮列高，橫向為 123456789.0- 一列），中文注音與英文模式都會顯示；手機直向可在鍵盤設定改用單列數字。候選列可點按或左右滑動翻頁，展開後點「收合」回到鍵盤；手機不顯示遙控焦點，密碼欄也不顯示觸控按鍵預覽。電視與 Android TV 仍保留右側數字區和方向鍵焦點。高度、字體大小、按鍵間距與深淺色設定同樣生效。
 
-電視版與手機版 App 首頁都在主標題同一行後方以英文格式顯示目前版本，例如 `v23.3`，由套件資訊讀取，下緣對齊主標題。`AndroidManifest.xml` 與 `mobile-app/AndroidManifest.xml` 的 `versionName`、`versionCode` 必須同步更新，不可只升一邊；每次改版都要遞增版本號。
+電視版與手機版 App 首頁都在主標題同一行後方以英文格式顯示目前版本，例如 `v23.4`，由套件資訊讀取，下緣對齊主標題。`AndroidManifest.xml` 與 `mobile-app/AndroidManifest.xml` 的 `versionName`、`versionCode` 必須同步更新，不可只升一邊；每次改版都要遞增版本號。
 
 ## 語音輸入（選用）
 
@@ -26,12 +26,12 @@ Android 8.0 以上的輸入法，套件名稱為 tw.local.orbitime。已在 Andr
 ```powershell
 # 使用 Windows 原生 Python，從 Orbit 專案根目錄執行。請改成現用安裝路徑。
 $desk = "$env:APPDATA/com.opentypeless.app"
-python -I ./tools/export_orbit_voice.py --settings "$desk/settings.json" --database "$desk/opentypeless.db" --prompts "<安裝目錄>/prompts.zh-TW.txt" --output "$env:LOCALAPPDATA/OpenTypeless-23.3.orbit-voice.json"
+python -I ./tools/export_orbit_voice.py --settings "$desk/settings.json" --database "$desk/opentypeless.db" --prompts "<安裝目錄>/prompts.zh-TW.txt" --output "$env:LOCALAPPDATA/OpenTypeless-23.4.orbit-voice.json"
 ```
 
 ## 手機輸入（預設關閉）
 
-1. 同時更新 `build/OrbitTV-23.3.apk` 和 `mobile-app/build/OrbitPhone-23.3.apk`。沿用原配對資料，兩端須使用相同版本。兩台裝置須在能彼此連線的可信任區域網路內，不需要雲端帳號。請勿把連接埠轉發到網際網路。
+1. 同時更新 `build/OrbitTV-23.4.apk` 和 `mobile-app/build/OrbitPhone-23.4.apk`。沿用原配對資料，兩端須使用相同版本。兩台裝置須在能彼此連線的可信任區域網路內，不需要雲端帳號。請勿把連接埠轉發到網際網路。
 2. 首次使用或先前配對失敗時，在電視首頁選「手機輸入」。手機「星環手機輸入」按「掃描 QR Code」，允許相機，將整個圖案對準鏡頭。配對碼僅限一次，兩分鐘後失效，請勿分享。若拒絕權限，請到手機設定允許相機後重試。配對時電視會提供自己的裝置名稱（讀不到時改用型號），手機用它標示這台電視。
 3. 電視顯示「已記住配對」後按「完成」。往後只需在電視叫出星環鍵盤並在手機開啟 App，不必再次掃碼。手機會自動連線，顯示就緒後可輸入或貼上文字，按「傳送至〈電視名稱〉」。手機可記住多台電視：按主畫面的「電視：名稱　切換」選擇要連線的一台，按「新增電視」掃描另一台的 QR Code。清單會列出裝置名稱及位址。以相同電視位址重新配對會更新原有項目。切換電視後傳送原草稿需再次確認；解除配對會先提示，再清除該配對及目前草稿。
 4. 手機顯示電視 App 名稱（讀不到時顯示套件名）與欄位類型。草稿跨 App、來源不明或從背景恢復時，送出前須再次確認。密碼、可見密碼、數字密碼和要求禁止個人化學習的欄位僅能在電視輸入。判斷依賴 App 正確標記，請勿傳送敏感資料。

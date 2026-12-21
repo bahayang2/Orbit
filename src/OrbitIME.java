@@ -202,10 +202,12 @@ public class OrbitIME extends InputMethodService {
     private EditorInfo phoneEditor;
     private String phoneDescription;
     private static boolean privateEditor(EditorInfo info){
+        return passwordEditor(info)||(info.imeOptions&EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)!=0;
+    }
+    private static boolean passwordEditor(EditorInfo info){
         int cls=info.inputType&InputType.TYPE_MASK_CLASS;
         int variation=info.inputType&InputType.TYPE_MASK_VARIATION;
-        return (info.imeOptions&EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)!=0||
-            (cls==InputType.TYPE_CLASS_NUMBER&&variation==InputType.TYPE_NUMBER_VARIATION_PASSWORD)||
+        return (cls==InputType.TYPE_CLASS_NUMBER&&variation==InputType.TYPE_NUMBER_VARIATION_PASSWORD)||
             (cls==InputType.TYPE_CLASS_TEXT&&(variation==InputType.TYPE_TEXT_VARIATION_PASSWORD||
                 variation==InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD||
                 variation==InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD));
@@ -301,13 +303,16 @@ public class OrbitIME extends InputMethodService {
     @Override public void onStartInputView(EditorInfo info,boolean restarting){
         super.onStartInputView(info,restarting);
         readStyle();if(board!=null)board.requestLayout();
-        if(!restarting||!isInputViewShown()||!sessionActive){
+        boolean password=passwordEditor(info);
+        boolean learning=!privateEditor(info)&&style.getBoolean("learn",true);
+        boolean search=!password&&"com.android.vending".equals(info.packageName)
+                &&(info.imeOptions&EditorInfo.IME_MASK_ACTION)==EditorInfo.IME_ACTION_SEARCH;
+        // A restart can reuse the same mutable EditorInfo while changing the field policy.
+        if(!restarting||!isInputViewShown()||!sessionActive||secure!=password||personal!=learning||play!=search){
             sessionActive=true;
             clearSession();
             int type=info.inputType,cls=type&15, variation=type&InputType.TYPE_MASK_VARIATION;
-            secure=(cls==2 && variation==16)||(cls==1 && (variation==128||variation==144||variation==224));
-            personal=!secure&&(info.imeOptions&EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)==0&&style.getBoolean("learn",true);
-            play=!secure && "com.android.vending".equals(info.packageName)&&(info.imeOptions&255)==3;
+            secure=password;personal=learning;play=search;
             symbols=cls==2||cls==3||cls==4;
             zh=!symbols&&!secure&&variation!=32&&variation!=16&&getSharedPreferences("style",0).getBoolean("zh",true);
             if(board!=null)board.reset();
