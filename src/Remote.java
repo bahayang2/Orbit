@@ -15,6 +15,8 @@ final class Remote {
     private static final ExecutorService worker=Executors.newSingleThreadExecutor();
     private static final ScheduledExecutorService timers=Executors.newSingleThreadScheduledExecutor();
     private static final ExecutorService events=Executors.newSingleThreadExecutor();
+    private static final ExecutorService opening=new ThreadPoolExecutor(2,2,0,TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(4));
     private static final ExecutorService reader=Executors.newSingleThreadExecutor();
     private static final Handler main=new Handler(Looper.getMainLooper());
     private static String key;
@@ -59,7 +61,10 @@ final class Remote {
         if(active!=null){
             Remote old=active;
             active=null;
-            old.closed=true;
+            synchronized(old){
+                old.closed=true;
+                for(Socket pending:old.pending)close(pending);
+            }
             old.discovery.close();
             if(old.listener!=null)close(old.listener);
             Wire channel=old.channel;
@@ -98,6 +103,8 @@ final class Remote {
     private volatile boolean closed;
     private volatile ServerSocket listener;
     private volatile Socket client;
+    private final java.util.Set<Socket> pending=new java.util.HashSet<>();
+    private long accepted,connected;
     private volatile Wire channel;
     private String lastState;
 
@@ -126,40 +133,23 @@ final class Remote {
             if(ime!=null)discovery.start(secret);
             while(!closed){
                 Socket socket=server.accept();
-                boolean transferred=false;
+                if(ime!=null){
+                    openInput(socket,++accepted);
+                    continue;
+                }
                 try{
                     client=socket;
                     if(closed)return;
                     socket.setSoTimeout(2500);
                     ScheduledFuture<?> expire=timers.schedule(()->close(socket),5,TimeUnit.SECONDS);
                     try{
-                        if(ime!=null){
-                            Wire wire=new Wire(socket,secret,true);
-                            String first=wire.receive();
-                            expire.cancel(false);
-                            if(first.equals("CHECK")){
-                                socket.setSoTimeout(Wire.IDLE_TIMEOUT_MS);
-                                String initial=dispatch(socket,"CHECK");
-                                wire.send(initial);
-                                if(!closed&&!initial.equals("OFF")){
-                                    client=null;
-                                    Wire previous=channel;
-                                    channel=wire;
-                                    if(previous!=null)previous.close();
-                                    if(closed){wire.close();return;}
-                                    transferred=true;
-                                    reader.execute(()->serve(socket,wire,initial));
-                                }
-                            }else wire.send(dispatch(socket,first));
-                            continue;
-                        }
                         Wire.reply(socket,secret,message->dispatch(socket,message));
                         if(issued!=null||storageFailed){finishPairing(issued!=null);return;}
                     }
                     catch(IOException|GeneralSecurityException invalid){
                         if(issued!=null||storageFailed){finishPairing(false);return;}
                     }finally{expire.cancel(false);}
-                }finally{if(!transferred)close(socket);}
+                }finally{close(socket);client=null;}
             }
         }catch(IOException|SecurityException e){
             if(pairing!=null){finishPairing(false);return;}
@@ -170,6 +160,44 @@ final class Remote {
                 }
             });
         }finally{discovery.close();}
+    }
+    private synchronized void openInput(Socket socket,long order){
+        if(closed){close(socket);return;}
+        pending.add(socket);
+        ScheduledFuture<?> expire=timers.schedule(()->close(socket),5,TimeUnit.SECONDS);
+        try{opening.execute(()->readFirst(socket,order,expire));}
+        catch(RejectedExecutionException busy){
+            expire.cancel(false);pending.remove(socket);close(socket);
+        }
+    }
+    private void readFirst(Socket socket,long order,ScheduledFuture<?> expire){
+        boolean transferred=false;
+        try{
+            socket.setSoTimeout(2500);
+            Wire wire=new Wire(socket,secret,true);
+            String first=wire.receive();
+            if(!first.equals("CHECK")){wire.send(dispatch(socket,first));return;}
+            socket.setSoTimeout(Wire.IDLE_TIMEOUT_MS);
+            String initial=dispatch(socket,"CHECK");
+            wire.send(initial);
+            synchronized(this){
+                if(closed||order<connected||initial.equals("OFF")||socket.isClosed())return;
+                expire.cancel(false);
+                pending.remove(socket);
+                connected=order;
+                Wire previous=channel;
+                channel=wire;
+                if(previous!=null)previous.close();
+                transferred=true;
+                reader.execute(()->serve(socket,wire,initial));
+            }
+        }catch(IOException|GeneralSecurityException disconnected){
+            return;
+        }finally{
+            expire.cancel(false);
+            synchronized(this){pending.remove(socket);}
+            if(!transferred)close(socket);
+        }
     }
     private void serve(Socket socket,Wire wire,String initial){
         main.post(()->{
@@ -185,7 +213,7 @@ final class Remote {
             // A new authenticated connection can resume this editor's receipt history.
         }finally{
             if(!closed)wire.close();
-            main.post(()->{if(channel==wire)channel=null;});
+            main.post(()->{synchronized(this){if(channel==wire)channel=null;}});
         }
     }
     static void changed(){
