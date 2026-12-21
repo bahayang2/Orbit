@@ -45,10 +45,12 @@ final class English {
     private void index(List<String> group){
         for(String word:group){
             if(word.length()<2)continue;
-            String pair=word.substring(0,2).toLowerCase(Locale.US);
-            List<String> single=prefixes.computeIfAbsent(pair.substring(0,1),k->new ArrayList<>());
-            if(single.size()<LIMIT)single.add(word);
-            if(word.length()>2)prefixes.computeIfAbsent(pair,k->new ArrayList<>()).add(word);
+            int depth=Math.min(3,word.length()-1);
+            String key=word.substring(0,depth).toLowerCase(Locale.US);
+            for(int i=1;i<=depth;i++){
+                List<String> bucket=prefixes.computeIfAbsent(key.substring(0,i),k->new ArrayList<>());
+                if(i==3||bucket.size()<LIMIT)bucket.add(word);
+            }
         }
     }
     int size(){return size;}
@@ -60,10 +62,10 @@ final class English {
             for(String word:ENDINGS)if(word.startsWith(prefix)&&word.length()>prefix.length())options.add(word);
             return options.toArray(Words.NONE);
         }
-        String key=prefix.substring(0,Math.min(2,prefix.length()));
+        String key=prefix.substring(0,Math.min(3,prefix.length()));
         List<String> bucket=prefixes.get(key);
         if(bucket==null)return Words.NONE;
-        if(prefix.length()<=2&&bucket.size()<=LIMIT)return bucket.toArray(Words.NONE);
+        if(prefix.length()<=3&&bucket.size()<=LIMIT)return bucket.toArray(Words.NONE);
         ArrayList<String> matches=new ArrayList<>(LIMIT);
         for(String word:bucket){
             if(word.length()>prefix.length()&&word.regionMatches(true,0,prefix,0,prefix.length())){
