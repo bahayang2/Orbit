@@ -26,7 +26,7 @@ public final class PairStore {
     public static final class Pair {
         public final String id,name,host;
         Pair(JSONObject entry)throws JSONException{
-            id=entry.getString("id");name=entry.getString("name");host=entry.getString("host");
+            id=entry.getString("id");name=entry.optString("alias",entry.getString("name"));host=entry.getString("host");
         }
     }
     private static File localFile(Context c){return new File(c.getNoBackupFilesDir(),ALIAS);}
@@ -193,6 +193,8 @@ public final class PairStore {
         if(replaceId==null){entries.put(saved);return true;}
         for(int i=0;i<entries.length();i++){
             if(replaceId.equals(entries.getJSONObject(i).getString("id"))){
+                JSONObject old=entries.getJSONObject(i);
+                if(!old.isNull("alias"))saved.put("alias",old.getString("alias"));
                 entries.put(i,saved);return true;
             }
         }
@@ -216,13 +218,21 @@ public final class PairStore {
         }
         return null;
     }
+    static boolean rename(Context c,String id,String alias){
+        String label=alias.trim();
+        if(label.codePointCount(0,label.length())>40||label.matches("(?s).*[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}].*"))return false;
+        return update(c,id,"alias",label.isEmpty()?null:label);
+    }
     public static boolean updateHost(Context c,String id,String host){
+        return update(c,id,"host",host);
+    }
+    private static boolean update(Context c,String id,String field,String value){
         JSONArray entries=entries(c);
         if(entries==null)return false;
         for(int i=0;i<entries.length();i++){
             JSONObject entry=entries.optJSONObject(i);
             if(entry!=null&&id.equals(entry.optString("id"))){
-                try{entry.put("host",host);}
+                try{entry.put(field,value);}
                 catch(JSONException e){return false;}
                 return prefs(c).edit().putString(LIST,entries.toString()).commit();
             }

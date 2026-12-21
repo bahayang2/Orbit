@@ -250,12 +250,29 @@ public final class Home extends Activity {
         for(int i=0;i<pairs.size();i++)ids[i]=pairs.get(i).id;
         new android.app.AlertDialog.Builder(this)
             .setTitle("選擇電視")
+            .setNeutralButton("管理名稱",(dialog,which)->new android.app.AlertDialog.Builder(this)
+                .setTitle("選擇要命名的電視").setItems(names,(d,index)->rename(ids[index]))
+                .setNegativeButton("取消",null).show())
             .setSingleChoiceItems(names,checked,(dialog,which)->{
                 dialog.dismiss();
                 switchTo(ids[which]);
             })
             .setNegativeButton("取消",null)
             .show();
+    }
+    private void rename(String id){
+        EditText label=new EditText(this);
+        label.setSingleLine();label.setText(nameOf(id));label.selectAll();
+        label.setHint("留空恢復電視名稱");
+        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this)
+            .setTitle("手機上的電視名稱").setMessage(hostOf(id)+" · 最多 40 字，留空恢復原名")
+            .setView(label).setNegativeButton("取消",null).setPositiveButton("儲存",null).show();
+        dialog.getButton(-1).setOnClickListener(v->{
+            if(!PairStore.rename(this,id,label.getText().toString())){
+                label.setError("無法儲存，請檢查名稱或裝置空間。");return;
+            }
+            pairs=PairStore.list(this);refresh();dialog.dismiss();
+        });
     }
     private void switchTo(String id){
         if(id.equals(tvId)&&secret!=null)return;
