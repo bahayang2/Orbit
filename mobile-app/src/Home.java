@@ -244,7 +244,22 @@ public final class Home extends Activity {
         if(id.equals(tvId)&&secret!=null)return;
         String next;
         try{next=PairStore.secret(this,id);}
-        catch(IllegalStateException e){notice.setText(e.getMessage());return;}
+        catch(IllegalStateException e){
+            new android.app.AlertDialog.Builder(this)
+                .setTitle("無法讀取「"+nameOf(id)+"」的配對")
+                .setMessage("請先重啟手機再試。若仍無法連線，可移除此筆記錄後重新掃描。其他電視和草稿會保留。")
+                .setNegativeButton("保留",null)
+                .setPositiveButton("移除此筆",(d,k)->{
+                    if(joining||sending||id.equals(tvId))return;
+                    if(!PairStore.remove(this,id)){
+                        notice.setText("移除失敗，請檢查儲存空間後重試。");return;
+                    }
+                    pairs=PairStore.list(this);
+                    if(secret==null)welcome("已移除無法讀取的配對");
+                    else{notice.setText("已移除無法讀取的配對。");refresh();}
+                }).show();
+            return;
+        }
         if(!PairStore.select(this,id)){notice.setText("無法儲存選擇，請重試。");return;}
         disconnect();
         tvId=id;secret=next;address=hostOf(id);
