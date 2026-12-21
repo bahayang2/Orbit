@@ -32,7 +32,7 @@ public final class Home extends Activity {
     private final java.util.ArrayDeque<Wire.Edit> pending=new java.util.ArrayDeque<>();
     private Link link;
     private ConnectivityManager.NetworkCallback callback;
-    private String sentText;
+    private long draftRevision,sentRevision=-1;
 
     private String versionText(){
         try{
@@ -162,6 +162,8 @@ public final class Home extends Activity {
                 removed=draftBytes(s,start,count);
             }
             public void onTextChanged(CharSequence s,int start,int before,int count){
+                draftRevision++;
+                dismissConfirmation();
                 bytes+=draftBytes(s,start,count)-removed;
             }
             public void afterTextChanged(Editable s){
@@ -404,7 +406,7 @@ public final class Home extends Activity {
         if(link!=null){link.stop();link=null;}
         if(sending)notice.setText("無法確認是否送達，請先核對電視畫面。");
         sending=false;
-        sentText=null;
+        sentRevision=-1;
         token=null;privateDestination=false;
         pending.clear();
     }
@@ -550,13 +552,13 @@ public final class Home extends Activity {
         if(!(edit==null?send:edits[edit.ordinal()]).isEnabled())return;
         if(edit==null&&(!tvId.equals(draftTv)||!token.equals(draftTarget)||!destinationApp.equals(draftApp)||destinationApp.equals("unknown"))){
             String expected=token;
-            String text=draft.getText().toString();
+            long expectedRevision=draftRevision;
             confirmation=new android.app.AlertDialog.Builder(this)
                 .setTitle("確認送出位置")
                 .setMessage("要將手機草稿送到「"+nameOf(tvId)+" · "+address+"」的「"+destination+"」嗎？\n"+destinationApp)
                 .setNegativeButton("取消",null)
                 .setPositiveButton("確認送出",(dialog,which)->{
-                    if(foreground&&send.isEnabled()&&expected.equals(token)&&text.contentEquals(draft.getText()))
+                    if(foreground&&send.isEnabled()&&expected.equals(token)&&expectedRevision==draftRevision)
                         transmit();
                 }).show();
             return;
@@ -574,25 +576,26 @@ public final class Home extends Activity {
         Wire.Edit edit=pending.peekFirst();
         boolean typing=edit==null;
         if(typing)getSystemService(InputMethodManager.class).hideSoftInputFromWindow(draft.getWindowToken(),0);
-        sentText=typing?draft.getText().toString():null;
-        String request=typing?"TEXT "+token+"\n"+sentText:edit.request(token);
+        sentRevision=typing?draftRevision:-1;
+        String request=typing?"TEXT "+token+"\n"+draft.getText():edit.request(token);
         sending=true;
         notice.setText(typing?"正在送出文字…":"正在操作電視…");
         refresh();
         link.send(token,request);
     }
     private void ack(String reply){
-            String text=sentText;
-            sentText=null;
-            boolean typing=text!=null;
+            boolean typing=sentRevision!=-1;
+            boolean unchanged=sentRevision==draftRevision;
+            sentRevision=-1;
             sending=false;
             if(typing?("OK".equals(reply)||"DRAFT".equals(reply)):"EDITED".equals(reply)||"BOUNDARY".equals(reply)){
                 if(!typing){
                     pending.pollFirst();
                     if(!pending.isEmpty()){transmit();return;}
                 }
-                if(typing&&text.contentEquals(draft.getText()))draft.setText("");
+                if(typing&&unchanged)draft.setText("");
                 notice.setText(!typing?"電視已接收操作。":"OK".equals(reply)?"電視已接收文字。":"已放入電視草稿，請在電視按「搜尋」。");
+                if(typing&&!unchanged&&bytes>0)notice.append("已保留編輯後的草稿。");
                 if(reply.equals("BOUNDARY"))notice.setText("已到文字邊界。");
             }else{
                 pending.clear();
