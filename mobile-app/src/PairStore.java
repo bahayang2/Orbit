@@ -171,29 +171,32 @@ public final class PairStore {
         return false;
     }
     public static String add(Context c,String name,String host,String secret){
-        JSONArray entries=entries(c),updated=new JSONArray();
+        return add(c,name,host,secret,null);
+    }
+    static String add(Context c,String name,String host,String secret,String replaceId){
+        JSONArray entries=entries(c);
         if(entries==null)return null;
         String sealed;
         try{sealed=seal(c,secret,false);}
         catch(GeneralSecurityException|IOException|RuntimeException e){return null;}
-        String id=null;
-        for(int i=0;i<entries.length();i++){
-            JSONObject entry=entries.optJSONObject(i);
-            if(entry==null)continue;
-            if(host.equals(entry.optString("host"))){
-                id=entry.optString("id");
-                continue;
-            }
-            updated.put(entry);
-        }
-        if(id==null)id=Wire.token();
         try{
-            updated.put(new JSONObject().put("id",id).put("name",name)
-                .put("host",host).put("sealed",sealed));
-            if(!prefs(c).edit().putString(LIST,updated.toString()).putString(ACTIVE,id).commit())
+            String id=replaceId==null?Wire.token():replaceId;
+            JSONObject saved=new JSONObject().put("id",id).put("name",name)
+                .put("host",host).put("sealed",sealed);
+            if(!place(entries,saved,replaceId))return null;
+            if(!prefs(c).edit().putString(LIST,entries.toString()).putString(ACTIVE,id).commit())
                 return null;
             return id;
         }catch(JSONException e){return null;}
+    }
+    static boolean place(JSONArray entries,JSONObject saved,String replaceId)throws JSONException{
+        if(replaceId==null){entries.put(saved);return true;}
+        for(int i=0;i<entries.length();i++){
+            if(replaceId.equals(entries.getJSONObject(i).getString("id"))){
+                entries.put(i,saved);return true;
+            }
+        }
+        return false;
     }
     public static String secret(Context c,String id){
         String sealed=entry(c,id,"sealed");

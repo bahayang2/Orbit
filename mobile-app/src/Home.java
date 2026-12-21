@@ -402,6 +402,18 @@ public final class Home extends Activity {
             notice.setText("不是有效的星環配對碼。請掃描電視「手機輸入」畫面上的 QR Code。");
             return;
         }
+        java.util.ArrayList<PairStore.Pair> matches=new java.util.ArrayList<>();
+        for(PairStore.Pair pair:pairs)if(pair.host.equals(invite.address))matches.add(pair);
+        if(matches.isEmpty()){join(invite,null);return;}
+        String[] options=new String[matches.size()+1];
+        options[0]="另存新電視，保留原配對";
+        for(int i=0;i<matches.size();i++)options[i+1]="更新「"+matches.get(i).name+"」的配對";
+        new android.app.AlertDialog.Builder(this).setTitle("已有電視使用 "+invite.address)
+            .setItems(options,(dialog,index)->join(invite,index==0?null:matches.get(index-1).id))
+            .setNegativeButton("取消",null).show();
+    }
+    private void join(Invite invite,String replaceId){
+        if(joining||sending||pairListUnavailable)return;
         generation++;
         closeLink();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
@@ -423,7 +435,7 @@ public final class Home extends Activity {
                 return;
             }
             String name=invite.name.isEmpty()?"電視":invite.name;
-            String id=PairStore.add(this,name,invite.address,value);
+            String id=PairStore.add(this,name,invite.address,value,replaceId);
             if(id==null){
                 disconnect();
                 welcome("無法安全儲存配對，請檢查裝置儲存空間後重新配對。");
