@@ -20,6 +20,12 @@ final class RemoteMicrophone implements SpeechInput.RemoteInput {
     private final RemoteSources sources;
     private final String choice;
     private String origin;
+    private final boolean single;
+
+    static SpeechInput.RemoteInput forKey(Context context,int code,KeyEvent key,RemoteSources sources){
+        return code==Sk1Voice.SEARCH?Sk1Voice.BRIDGE:new RemoteMicrophone(context,key,sources);
+    }
+    @Override public boolean singleTrigger(){return single;}
 
     RemoteMicrophone(Context context,KeyEvent key){
         this(context,key,new RemoteSources(context));
@@ -27,6 +33,7 @@ final class RemoteMicrophone implements SpeechInput.RemoteInput {
     RemoteMicrophone(Context context,KeyEvent key,RemoteSources sources){
         audio=context.getSystemService(AudioManager.class);
         this.sources=sources;
+        single=sources.single(key);
         choice=sources.choice();
         InputDevice device=key==null?null:key.getDevice();
         name=device==null?"":device.getName().trim();

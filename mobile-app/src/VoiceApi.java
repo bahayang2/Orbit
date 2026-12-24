@@ -40,7 +40,11 @@ final class VoiceApi {
             conn.setRequestProperty("Content-Type",type);
             conn.setFixedLengthStreamingMode(length);
             setConnection(conn);
-            try(OutputStream out=conn.getOutputStream()){payload.write(out);}
+            try(OutputStream out=conn.getOutputStream()){
+                checkCancelled();
+                payload.write(out);
+            }
+            checkCancelled();
             int code=conn.getResponseCode();
             if(code<200||code>=300)throw new HttpError(code);
             try(InputStream in=conn.getInputStream()){return reply.read(bounded(in));}
@@ -51,13 +55,27 @@ final class VoiceApi {
         String boundary="orbit-"+UUID.randomUUID();
         byte[][] parts=multipart(profile,boundary,pcm.size());
         return post(profile.stt,access.sttKey,"multipart/form-data; boundary="+boundary,
-            parts[0].length+parts[1].length+pcm.size()+parts[2].length,out->{
-                out.write(parts[0]);out.write(parts[1]);pcm.writeTo(out);out.write(parts[2]);
-            },in->{
-                JSONObject result=new JSONObject(readText(in));
-                if(!result.isNull("error"))throw new IOException("STT error response");
-                return checkedText(result.get("text"));
-            });
+            parts[0].length+parts[1].length+pcm.size()+parts[2].length,
+            out->writeAudio(out,parts,pcm),VoiceApi::readTranscript);
+    }
+    void checkCancelled()throws InterruptedIOException {
+        if(cancelled)throw new InterruptedIOException();
+    }
+    void writeAudio(OutputStream out,byte[][] parts,SpeechInput.Pcm pcm)throws IOException {
+        out.write(parts[0]);out.write(parts[1]);
+        pcm.writeTo(out,this);
+        checkCancelled();
+        out.write(parts[2]);
+    }
+    private static JSONObject replyObject(String source)throws IOException,JSONException {
+        JSONTokener input=new JSONTokener(source);
+        JSONObject result=new JSONObject(input);
+        while(input.more())if(" \t\r\n".indexOf(input.next())<0)throw new IOException("Trailing model data");
+        if(!result.isNull("error"))throw new IOException("Model error response");
+        return result;
+    }
+    static String readTranscript(InputStream in)throws IOException,JSONException {
+        return checkedText(replyObject(readText(in)).get("text"));
     }
     String polish(VoiceProfile.Access access,String raw)throws IOException,JSONException {
         byte[] payload=chat(access.profile,raw).toString().getBytes(UTF_8);
@@ -84,25 +102,50 @@ final class VoiceApi {
             .putShort((short)2).putShort((short)16).put(new byte[]{'d','a','t','a'}).putInt(size).array();
     }
     static String readPolish(InputStream in)throws IOException,JSONException {
-        BufferedReader lines=new BufferedReader(new InputStreamReader(in,UTF_8));
+        BufferedReader lines=new BufferedReader(new InputStreamReader(in,UTF_8.newDecoder()));
         StringBuilder text=new StringBuilder(),data=new StringBuilder();
+        boolean first=true;
         for(String line;(line=lines.readLine())!=null;){
+            if(first&&line.startsWith("\ufeff"))line=line.substring(1);
+            first=false;
+            if(line.startsWith("event:")&&line.substring(6).trim().equals("error"))
+                throw new IOException("LLM error event");
             if(line.startsWith("data:")){
                 if(data.length()>0)data.append('\n');
                 String value=line.substring(5);data.append(value.startsWith(" ")?value.substring(1):value);
             }else if(line.isEmpty()&&data.length()>0){
                 String event=data.toString();data.setLength(0);
                 if(event.equals("[DONE]"))return polishedText(text);
-                JSONObject parsed=new JSONObject(event);
-                if(!parsed.isNull("error"))throw new IOException("LLM error response");
+                JSONObject parsed=replyObject(event);
                 JSONArray choices=parsed.optJSONArray("choices");
                 if(choices==null)throw new IOException("Invalid LLM choices");
                 if(choices.length()==0)continue;
-                JSONObject choice=choices.optJSONObject(0);
-                if(choice==null)throw new IOException("Invalid LLM choice");
+                JSONObject choice=null;
+                for(int i=0;i<choices.length();i++){
+                    JSONObject item=choices.optJSONObject(i);
+                    if(item==null)throw new IOException("Invalid LLM choice");
+                    Object index=item.opt("index");
+                    if(index==null)index=i;
+                    if(!(index instanceof Integer)||(Integer)index<0)
+                        throw new IOException("Invalid LLM choice index");
+                    if((Integer)index!=0)continue;
+                    if(choice!=null)throw new IOException("Duplicate LLM choice");
+                    choice=item;
+                }
+                if(choice==null)continue;
+                if(!choice.isNull("message"))throw new IOException("Unexpected full message in LLM stream");
                 JSONObject delta=choice.optJSONObject("delta");
                 if(delta==null&&(!choice.isNull("delta")||choice.isNull("finish_reason")))
                     throw new IOException("Invalid LLM delta");
+                if(delta!=null&&!delta.isNull("role")&&!"assistant".equals(delta.opt("role")))
+                    throw new IOException("Unexpected LLM role");
+                if(delta!=null&&!delta.isNull("refusal")&&!"".equals(delta.opt("refusal")))
+                    throw new IOException("LLM refused polish");
+                if(delta!=null&&!delta.isNull("function_call"))throw new IOException("Unexpected function call");
+                if(delta!=null&&!delta.isNull("tool_calls")){
+                    JSONArray calls=delta.optJSONArray("tool_calls");
+                    if(calls==null||calls.length()!=0)throw new IOException("Unexpected tool calls");
+                }
                 if(delta!=null&&!delta.isNull("content")){
                     Object content=delta.opt("content");
                     if(!(content instanceof String))throw new IOException("Invalid LLM content");
@@ -124,13 +167,26 @@ final class VoiceApi {
     }
     private static String checkedText(Object value)throws IOException {
         if(!(value instanceof String)||((String)value).length()>LIMIT)throw new IOException("Invalid model text");
-        return ((String)value).replace("\0","").trim();
+        String text=(String)value;
+        if(!Wire.validText(text))throw new IOException("Invalid Unicode in model text");
+        text=text.replace("\0","").trim();
+        return hasContent(text)?text:"";
+    }
+    static boolean hasContent(String text){
+        for(int i=0;i<text.length();){
+            int c=text.codePointAt(i);
+            if(!Character.isSpaceChar(c)&&!Character.isISOControl(c)&&Character.getType(c)!=Character.FORMAT)
+                return true;
+            i+=Character.charCount(c);
+        }
+        return false;
     }
     static String readText(InputStream in)throws IOException {
-        ByteArrayOutputStream out=new ByteArrayOutputStream();
-        byte[] buffer=new byte[8192];
-        for(int n;(n=in.read(buffer))!=-1;)out.write(buffer,0,n);
-        return out.toString("UTF-8");
+        Reader reader=new InputStreamReader(in,UTF_8.newDecoder());
+        StringBuilder out=new StringBuilder();
+        char[] buffer=new char[4096];
+        for(int n;(n=reader.read(buffer))!=-1;)out.append(buffer,0,n);
+        return out.toString();
     }
     static InputStream bounded(InputStream stream){return bounded(stream,MAX_REPLY);}
     static InputStream bounded(InputStream stream,int limit){

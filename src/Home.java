@@ -18,13 +18,23 @@ public class Home extends Activity {
     @Override protected void onResume(){
         super.onResume();
         Remote.restore(this);
+        refreshSetup();
+    }
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);
+        // The system IME picker can dismiss without resuming the activity.
+        if(focused)refreshSetup();
+    }
+    private void refreshSetup(){
         String id=new android.content.ComponentName(this,OrbitIME.class).flattenToShortString();
         boolean selected=id.equals(Settings.Secure.getString(getContentResolver(),Settings.Secure.DEFAULT_INPUT_METHOD));
         boolean enabled=selected;
         for(InputMethodInfo info:getSystemService(InputMethodManager.class).getEnabledInputMethodList())
             if(info.getId().equals(id))enabled=true;
-        setup.setText((selected?"✓ 已啟用 · 預設輸入法":enabled?"第 2 步 · 切換至星環注音":"第 1 步 · 啟用星環注音")
-                +(Remote.key()==null?"":"  ·  手機已配對"));
+        String status=(selected?"✓ 已啟用 · 預設輸入法":enabled?"第 2 步 · 切換至星環注音":"第 1 步 · 啟用星環注音")
+                +(Remote.key()==null?"":"  ·  手機已配對");
+        if(status.contentEquals(setup.getText()))return;
+        setup.setText(status);
         options.setVisibility(selected?View.VISIBLE:View.GONE);
         secondary.setVisibility(selected&&!more?View.GONE:View.VISIBLE);
         for(Button button:new Button[]{trial,enable,choose}){

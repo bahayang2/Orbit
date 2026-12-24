@@ -23,7 +23,10 @@ public final class PairScreen extends Activity implements Remote.Pairing {
     private Button renew,revoke,done;
     private int size;
     private boolean unreadable;
-    private final Runnable expired=()->message("配對碼已過期","請重新產生 QR Code。");
+    private android.app.AlertDialog confirmation;
+    private final Runnable expired=()->{
+        if(Remote.awaitingScan(this))message("配對碼已過期","請重新產生 QR Code。");
+    };
 
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private TextView label(LinearLayout box,int sp,int color){
@@ -79,6 +82,10 @@ public final class PairScreen extends Activity implements Remote.Pairing {
         super.onStop();
     }
     private void clear(){
+        if(confirmation!=null){
+            confirmation.dismiss();
+            confirmation=null;
+        }
         Remote.endInvite(this);
         image.removeCallbacks(expired);
         image.setImageDrawable(null);
@@ -110,18 +117,15 @@ public final class PairScreen extends Activity implements Remote.Pairing {
         message("已記住配對","開啟星環鍵盤後，手機會自動連線。換手機請選「撤銷並重新配對」。");
     }
     @Override public void unavailable(){
-        message("無法啟動配對","請確認網路連線後再試。");
+        if(Remote.key()!=null)
+            message("手機接收未確認","電視已儲存配對。請先查看手機，若無法連線，請撤銷並重新配對。");
+        else message("無法啟動配對","請確認網路連線後再試。");
     }
     private String tvName(){
         String name=null;
         try{name=Settings.Global.getString(getContentResolver(),Settings.Global.DEVICE_NAME);}
         catch(RuntimeException ignored){}
-        if(name==null||name.trim().isEmpty())name=Build.MODEL;
-        if(name==null||name.trim().isEmpty())name=Build.MANUFACTURER;
-        name=name==null?"":name.replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"," ").trim();
-        if(name.isEmpty())name="電視";
-        return name.codePointCount(0,name.length())>40
-            ?name.substring(0,name.offsetByCodePoints(0,40)):name;
+        return Invite.displayName(name,Build.MODEL,Build.MANUFACTURER);
     }
     private String localAddress(){
         ConnectivityManager cm=getSystemService(ConnectivityManager.class);
@@ -138,15 +142,32 @@ public final class PairScreen extends Activity implements Remote.Pairing {
         return new QRCodeWriter().encode(code,BarcodeFormat.QR_CODE,size,size,
             Collections.singletonMap(EncodeHintType.ERROR_CORRECTION,ErrorCorrectionLevel.Q));
     }
+    static Bitmap render(BitMatrix bits){
+        int width=bits.getWidth(),height=bits.getHeight();
+        Bitmap bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.RGB_565);
+        // Bound scratch space on 4K TVs without crossing into native code for every row.
+        int[] pixels=new int[width*16];
+        for(int top=0;top<height;top+=16){
+            int rows=Math.min(16,height-top);
+            for(int y=0;y<rows;y++)for(int x=0;x<width;x++)
+                pixels[y*width+x]=bits.get(x,top+y)?Color.BLACK:Color.WHITE;
+            bitmap.setPixels(pixels,0,width,0,top,width,rows);
+        }
+        return bitmap;
+    }
     private void confirm(boolean renewPair){
+        if(confirmation!=null&&confirmation.isShowing())return;
         if(renewPair&&Remote.key()==null&&!unreadable){generate();return;}
-        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this)
+        String original=Remote.key();
+        confirmation=new android.app.AlertDialog.Builder(this)
             .setTitle(renewPair?"撤銷並重新配對？":"關閉手機輸入？")
             .setMessage("原手機將無法再連線，必須重新掃描配對碼。")
             .setNegativeButton("取消",null).setPositiveButton(renewPair?"重新配對":"撤銷",(d,k)->{
+                if(d!=confirmation||!confirmation.isShowing()||!java.util.Objects.equals(original,Remote.key()))return;
+                confirmation=null;
                 if(renewPair)generate();else if(revokeKey())finish();
             }).show();
-        dialog.getButton(-2).requestFocus();
+        confirmation.getButton(-2).requestFocus();
     }
     private void generate(){
         String ip=localAddress();
@@ -158,11 +179,7 @@ public final class PairScreen extends Activity implements Remote.Pairing {
         if(!revokeKey())return;
         String payload=new Invite(ip,Remote.invite(this,tvName())).encode();
         try{
-            BitMatrix bits=matrix(payload,size);
-            int[] pixels=new int[size*size];
-            for(int y=0;y<size;y++)for(int x=0;x<size;x++)
-                pixels[y*size+x]=bits.get(x,y)?Color.BLACK:Color.WHITE;
-            image.setImageBitmap(Bitmap.createBitmap(pixels,size,size,Bitmap.Config.RGB_565));
+            image.setImageBitmap(render(matrix(payload,size)));
         }catch(WriterException e){unavailable();return;}
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         image.setVisibility(View.VISIBLE);

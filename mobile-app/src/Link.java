@@ -5,7 +5,7 @@ import java.net.*;
 import java.security.GeneralSecurityException;
 import java.util.concurrent.*;
 
-/** One foreground connection. Session state and callbacks are serialized on the control thread. */
+/** Session work runs on the control thread. A rejected send reports STALE on its caller. */
 final class Link {
     interface Listener {
         void state(String host,String status);
@@ -38,7 +38,7 @@ final class Link {
             connect();
         });
     }
-    void stop(){
+    synchronized void stop(){
         if(stopped)return;
         stopped=true;
         control.execute(()->{
@@ -47,7 +47,8 @@ final class Link {
             control.shutdownNow();
         });
     }
-    private boolean post(Runnable task){
+    // Accepted work must be queued before stop's executor cleanup.
+    private synchronized boolean post(Runnable task){
         if(stopped)return false;
         try{control.execute(task);return true;}
         catch(RejectedExecutionException closed){return false;}
@@ -86,6 +87,7 @@ final class Link {
                 if(retry!=null)retry.cancel(false);
                 wire=candidate;
                 host=address;
+                if(initial.equals("OFF")){disconnect(initial);return;}
                 failures=0;
                 activity();
                 state(initial);
@@ -154,7 +156,7 @@ final class Link {
     private static boolean validState(String status){return status.matches("READY [0-9a-f]{32}\\n[^\\n]+\\n[^\\n]+\\n[^\\n]+|BUSY|OFF|BLOCKED");}
     private void state(String status){
         if(status.equals("OFF")||status.equals("REVOKED")){disconnect(status);return;}
-        if(status.startsWith("READY ")&&!validState(status)){disconnect("DISCONNECTED");return;}
+        if(!validState(status)){disconnect("DISCONNECTED");return;}
         ready=status.startsWith("READY ")?status.substring(6,38):null;
         listener.state(host,status);
     }
@@ -169,8 +171,8 @@ final class Link {
         else disconnect("DISCONNECTED");
     }
     void send(String editor,String command){
-        post(()->{
-            if(!editor.equals(ready)||wire==null){listener.result("STALE");return;}
+        if(!post(()->{
+            if(stopped||!editor.equals(ready)||wire==null){listener.result("STALE");return;}
             target=editor;
             if(heartbeat!=null)heartbeat.cancel(false);
             if(pongTimeout!=null)pongTimeout.cancel(false);
@@ -182,12 +184,14 @@ final class Link {
                 if(wire==null)finish("UNKNOWN");
                 else disconnect("DISCONNECTED");
             },2300,TimeUnit.MILLISECONDS);
-        });
+        }))listener.result("STALE");
     }
     private void finish(String result){
         resuming=false;
         if(deadline!=null)deadline.cancel(false);
+        boolean current=ready==null||ready.equals(target);
         request=target=id=null;
+        if(current&&("BLOCKED".equals(result)||"OFF".equals(result)))state(result);
         if(wire!=null)activity();
         listener.result(result);
     }

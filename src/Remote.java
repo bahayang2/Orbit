@@ -22,7 +22,8 @@ final class Remote {
     private static String key;
     private static Remote active;
 
-    static String key(){return key;}
+    // Renewal must confirm a saved grant even while its reply is still in flight.
+    static String key(){return active!=null&&active.issued!=null?active.issued:key;}
     static boolean restore(android.content.Context c){
         if(key!=null||active!=null)return true;
         try{key=PairStore.load(c);return true;}
@@ -48,6 +49,9 @@ final class Remote {
     }
     static void endInvite(Pairing callback){
         if(active!=null&&active.pairing==callback)stop();
+    }
+    static boolean awaitingScan(Pairing callback){
+        return active!=null&&active.pairing==callback&&active.issued==null&&!active.storageFailed;
     }
     static void configure(String value){
         stop("REVOKED");
@@ -117,7 +121,8 @@ final class Remote {
     private void finishPairing(boolean success){
         main.post(()->{
             if(active!=this)return;
-            configure(success?issued:null);
+            // A failed reply does not undo the authorization already saved on the TV.
+            configure(issued);
             if(storageFailed)pairing.storageFailed();
             else if(success)pairing.paired();
             else pairing.unavailable();

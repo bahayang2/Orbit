@@ -54,19 +54,38 @@ final class English {
         }
     }
     int size(){return size;}
-    String[] suggest(String typed){
+    String[] suggest(String typed){return suggest(typed,"");}
+    String[] suggest(String typed,String previous){
         if(typed.isEmpty())return Words.NONE;
         String prefix=typed.toLowerCase(Locale.US);
         if(prefix.startsWith(".")||prefix.startsWith("@")){
             ArrayList<String> options=new ArrayList<>();
-            for(String word:ENDINGS)if(word.startsWith(prefix)&&word.length()>prefix.length())options.add(word);
+            String continuation="";
+            if(prefix.equals(".")&&previous.startsWith(".")){
+                String domain=previous.toLowerCase(Locale.US)+".";
+                for(String ending:ENDINGS)if(ending.startsWith(domain)){
+                    continuation=ending.substring(previous.length());
+                    break;
+                }
+            }
+            for(String word:ENDINGS){
+                if(!word.startsWith(prefix)||word.length()<=prefix.length())continue;
+                if(word.equals(continuation))options.add(0,word);
+                else options.add(word);
+            }
             return options.toArray(Words.NONE);
         }
         String key=prefix.substring(0,Math.min(3,prefix.length()));
         List<String> bucket=prefixes.get(key);
         if(bucket==null)return Words.NONE;
-        if(prefix.length()<=3&&bucket.size()<=LIMIT)return bucket.toArray(Words.NONE);
-        ArrayList<String> matches=new ArrayList<>(LIMIT);
+        if(prefix.length()<=3){
+            if(bucket.size()<=LIMIT)return bucket.toArray(Words.NONE);
+            // Indexing already excluded exact words and sorted each three-letter bucket.
+            String[] top=new String[LIMIT];
+            for(int i=0;i<LIMIT;i++)top[i]=bucket.get(i);
+            return top;
+        }
+        ArrayList<String> matches=new ArrayList<>();
         for(String word:bucket){
             if(word.length()>prefix.length()&&word.regionMatches(true,0,prefix,0,prefix.length())){
                 matches.add(word);

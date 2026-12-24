@@ -1,9 +1,12 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="tw.local.orbitime" android:versionCode="244" android:versionName="25.3">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="tw.local.orbitime" android:versionCode="455" android:versionName="46.4">
  <uses-permission android:name="android.permission.RECORD_AUDIO"/>
  <uses-feature android:name="android.hardware.microphone" android:required="false"/>
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
+ <queries>
+  <intent><action android:name="android.speech.action.WEB_SEARCH"/></intent>
+ </queries>
  <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
  <uses-feature android:name="android.software.leanback" android:required="false"/>
  <application android:allowBackup="false" android:usesCleartextTraffic="false" android:label="星環注音 TV" android:icon="@drawable/mark" android:banner="@drawable/mark" android:theme="@android:style/Theme.Material.NoActionBar">
@@ -11,6 +14,14 @@
    <intent-filter><action android:name="android.view.InputMethod"/></intent-filter>
    <meta-data android:name="android.view.im" android:resource="@xml/method"/>
   </service>
+  <activity android:name=".Sk1Voice" android:enabled="false" android:exported="true"
+      android:permission="android.permission.INJECT_EVENTS" android:excludeFromRecents="true"
+      android:theme="@android:style/Theme.NoDisplay" android:taskAffinity="">
+   <intent-filter>
+    <action android:name="android.speech.action.WEB_SEARCH"/>
+    <category android:name="android.intent.category.DEFAULT"/>
+   </intent-filter>
+  </activity>
   <activity android:name=".TvVoiceSetup" android:exported="false"/>
   <activity android:name=".Customize" android:exported="false"/>
   <activity android:name=".PairScreen" android:exported="false" android:excludeFromRecents="true"/>

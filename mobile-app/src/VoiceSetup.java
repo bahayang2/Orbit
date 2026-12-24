@@ -22,12 +22,13 @@ public class VoiceSetup extends Activity {
     private Button save;
     private String pending;
     private final SpeechInput test=new SpeechInput(this);
-    private AlertDialog diagnostic;
+    private AlertDialog diagnostic,onlineConsent;
     private TextView meter;
     private String status,key,broadcast;
     private boolean network;
-    private int held=-1,device,scan;
+    private int held=-1,device,scan,holdKey;
     private boolean sawDown,sawUp;
+    private boolean single;
 
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
@@ -44,10 +45,7 @@ public class VoiceSetup extends Activity {
         line(root,"自動：搜尋欄只辨識，其他欄位和手機草稿加上潤稿。");
         sourceControls(root);
         button(root,remoteKeys()?"麥克風診斷 · 遙控器相容性測試":"麥克風診斷 · 僅限本機",v->diagnose(false));
-        button(root,"測試辨識…",v->new AlertDialog.Builder(this)
-            .setTitle("連線測試辨識？")
-            .setMessage(SpeechInput.PRIVACY+"\n測試結果只顯示在此，不會填入輸入框。")
-            .setNegativeButton("取消",null).setPositiveButton("繼續",(d,i)->diagnose(true)).show());
+        button(root,"測試辨識…",v->confirmOnline());
         button(root,"選取匯出的 .orbit-voice.json",v->pick());
         summary=line(root,"");
         sttKey=secret(root,"語音辨識 API 金鑰");llmKey=secret(root,"潤稿 API 金鑰");
@@ -64,16 +62,29 @@ public class VoiceSetup extends Activity {
     protected boolean microphone(KeyEvent event){return false;}
     protected boolean bindable(KeyEvent event){return false;}
     protected SpeechInput.RemoteInput remote(KeyEvent event){return null;}
+    protected SpeechInput.RemoteInput remote(int code,KeyEvent event){return remote(event);}
+    protected String calibrated(KeyEvent event,long heldMillis){return "";}
+    private String timing="";
+    private long pressedAt,downTime;
+    private static final int SEARCH=-2;
+    protected final boolean searchTest(){
+        if(diagnostic==null||!diagnostic.isShowing())return false;
+        if(!test.active()){
+            key="系統語音搜尋";broadcast="未收到";
+            testKey(SEARCH,null,true,false);
+        }
+        return true;
+    }
     protected void listen(boolean enable){}
     private void showReading(String text){
         if(diagnostic==null)return;
         status=text;
-        String edges=(sawDown?"已按下":"待按下")+" → "+(sawUp?"已放開":"待放開");
+        String edges=single?"單次觸發 · 停頓結束":(sawDown?"已按下":"待按下")+" → "+(sawUp?"已放開":"待放開")+timing;
         meter.setText("麥克風權限："+(SpeechInput.permitted(this)?"已允許":"未允許")+" · 16 kHz · 單聲道\n"+
             (remoteKeys()?"實體鍵："+key+"　廣播："+broadcast+"\n"+edges+"\n":"")+text);
     }
     protected final void broadcastKey(boolean down){
-        if(diagnostic==null)return;
+        if(diagnostic==null||!diagnostic.isShowing())return;
         broadcast=down?"按下":"放開";
         showReading(status);
         testKey(KeyEvent.KEYCODE_F5,null,down,false);
@@ -81,34 +92,76 @@ public class VoiceSetup extends Activity {
     private void testKey(int code,KeyEvent event,boolean down,boolean cancel){
         if(!down){
             if(held!=code||(device!=-1&&event!=null&&device!=event.getDeviceId()))return;
+            if(event!=null&&event.getDownTime()<downTime)return;
+            if(code==KeyEvent.KEYCODE_DPAD_CENTER&&holdKey!=(event==null?-1:event.getKeyCode()))return;
             if(code==KeyEvent.KEYCODE_UNKNOWN&&event!=null&&scan!=event.getScanCode())return;
             sawUp=!cancel;
+            long duration=event==null?0:event.getEventTime()-pressedAt;
+            if(single&&!cancel&&(network||duration<1000)){
+                held=-1;
+                showReading(status);
+                return;
+            }
+            if(!cancel&&!network&&event!=null&&held!=KeyEvent.KEYCODE_DPAD_CENTER&&test.active())
+                timing=calibrated(event,duration);
+            single=false;
             held=-1;
             if(cancel){test.cancel();showReading("已取消。");}
             else{test.stop();showReading(status);}
             return;
         }
         if(test.active()||cancel)return;
-        if(held!=-1&&held!=code)return;
+        // A failed or timed-out capture may never receive its key-up.
+        if(event!=null&&code!=KeyEvent.KEYCODE_DPAD_CENTER)key=keyLabel(event);
         sawDown=true;sawUp=false;
+        timing="";pressedAt=event==null?android.os.SystemClock.uptimeMillis():event.getEventTime();
+        downTime=event==null?0:event.getDownTime();
         scan=event==null?0:event.getScanCode();
         held=code;device=event==null?-1:event.getDeviceId();
-        SpeechInput.RemoteInput input=code==KeyEvent.KEYCODE_DPAD_CENTER?null:remote(event);
+        holdKey=event==null?-1:event.getKeyCode();
+        SpeechInput.RemoteInput input=code==KeyEvent.KEYCODE_DPAD_CENTER?null:remote(code,event);
+        single=input!=null&&input.singleTrigger();
         if(network)test.start(input,this::showReading,(text,note)->showReading(note+"辨識結果："+text));
         else test.monitor(input,this::showReading);
     }
+    static boolean stayedInside(View button,MotionEvent event){
+        // A single batched move can include both leaving and re-entering the button.
+        int history=event.getHistorySize();
+        for(int i=0;i<=history;i++){
+            float x=i==history?event.getX():event.getHistoricalX(i);
+            float y=i==history?event.getY():event.getHistoricalY(i);
+            if(x<0||y<0||x>=button.getWidth()||y>=button.getHeight())return false;
+        }
+        return true;
+    }
+    private void confirmOnline(){
+        if(onlineConsent!=null&&onlineConsent.isShowing())return;
+        onlineConsent=new AlertDialog.Builder(this)
+            .setTitle("連線測試辨識？")
+            .setMessage(SpeechInput.PRIVACY+"\n測試結果只顯示在此，不會填入輸入框。")
+            .setNegativeButton("取消",null).setPositiveButton("繼續",(d,i)->{
+                if(d==onlineConsent&&onlineConsent.isShowing())diagnose(true);
+            }).show();
+    }
     private void diagnose(boolean online){
-        network=online;key=broadcast="未收到";sawDown=sawUp=false;
+        closeTest();
+        network=online;key=broadcast="未收到";sawDown=sawUp=single=false;timing="";
         LinearLayout panel=new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         int margin=Math.round(20*getResources().getDisplayMetrics().density);
         panel.setPadding(margin,margin,margin,0);
         meter=line(panel,"");
         Button hold=button(panel,"按住測試系統麥克風",v->{});
+        ScrollView scroll=new ScrollView(this);
+        scroll.addView(panel);
+        AlertDialog owner=new AlertDialog.Builder(this).setTitle(online?"連線測試辨識":"本機麥克風診斷 · 不上傳")
+            .setView(scroll).setNegativeButton("關閉",null).create();
+        diagnostic=owner;
         hold.setOnTouchListener((v,e)->{
+            if(owner!=diagnostic||!owner.isShowing())return true;
             int action=e.getActionMasked();
             boolean cancel=action==MotionEvent.ACTION_CANCEL||e.getPointerCount()!=1||
-                e.getX()<0||e.getX()>=v.getWidth()||e.getY()<0||e.getY()>=v.getHeight();
+                !stayedInside(v,e);
             if(cancel||action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_UP){
                 boolean down=!cancel&&action==MotionEvent.ACTION_DOWN;
                 v.setPressed(down);
@@ -117,18 +170,25 @@ public class VoiceSetup extends Activity {
             return true;
         });
         hold.setOnKeyListener((v,k,e)->{
+            if(owner!=diagnostic||!owner.isShowing())return true;
             if(k!=KeyEvent.KEYCODE_DPAD_CENTER&&k!=KeyEvent.KEYCODE_ENTER)return false;
+            if(e.getAction()!=KeyEvent.ACTION_DOWN&&e.getAction()!=KeyEvent.ACTION_UP)return true;
             if(e.getRepeatCount()==0)testKey(KeyEvent.KEYCODE_DPAD_CENTER,e,e.getAction()==KeyEvent.ACTION_DOWN,e.isCanceled());
             return true;
         });
-        ScrollView scroll=new ScrollView(this);
-        scroll.addView(panel);
-        diagnostic=new AlertDialog.Builder(this).setTitle(online?"連線測試辨識":"本機麥克風診斷 · 不上傳")
-            .setView(scroll).setNegativeButton("關閉",null).create();
         diagnostic.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         diagnostic.setOnKeyListener((d,k,e)->{
-            if(!microphone(e)){
-                if(!online&&remoteKeys()&&held==-1&&!test.active()&&e.getRepeatCount()==0&&bindable(e)){
+            if(d!=diagnostic||!owner.isShowing())return true;
+            if(e.getAction()!=KeyEvent.ACTION_DOWN&&e.getAction()!=KeyEvent.ACTION_UP)return true;
+            if(single&&test.active()&&(k==KeyEvent.KEYCODE_DPAD_CENTER||k==KeyEvent.KEYCODE_ENTER)){
+                if(e.getAction()==KeyEvent.ACTION_DOWN)test.stop();
+                return true;
+            }
+            // Modifiers may change while held. testKey still checks the original device, time and scan code.
+            boolean releasing=e.getAction()==KeyEvent.ACTION_UP&&k==held&&k==holdKey&&k!=KeyEvent.KEYCODE_DPAD_CENTER;
+            if(!releasing&&!microphone(e)){
+                if(!online&&remoteKeys()&&!test.active()&&e.getRepeatCount()==0&&bindable(e)){
+                    single=false;held=-1;timing="";
                     String label=keyLabel(e)+"（未指定）";
                     boolean down=e.getAction()==KeyEvent.ACTION_DOWN;
                     sawDown=down||label.equals(key)&&sawDown;
@@ -140,18 +200,15 @@ public class VoiceSetup extends Activity {
                 }
                 return false;
             }
-            if(e.getRepeatCount()==0){
-                key=keyLabel(e);
-                showReading(status);
-                testKey(k,e,e.getAction()==KeyEvent.ACTION_DOWN,e.isCanceled());
-            }
+            if(e.getRepeatCount()==0)testKey(k,e,e.getAction()==KeyEvent.ACTION_DOWN,e.isCanceled());
             return true;
         });
-        diagnostic.setOnDismissListener(d->closeTest());
+        diagnostic.setOnDismissListener(d->{if(d==diagnostic)closeTest();});
         diagnostic.show();
-        String steps=remoteKeys()?"1. 按住遙控器麥克風鍵，說話 3 秒。\n2. 放開後確認音源與音量。":"按住下方按鈕說話。";
-        if(remoteKeys()&&!online)steps+="\n若只開啟助手，請改指定其他按鍵。";
-        showReading(steps+(online?"\n放開後送出辨識。":"\n最多測試 30 秒，放開結束。"));
+        String finish=online?"送出辨識":"結束測音";
+        String steps=remoteKeys()?"按住麥克風鍵說話 3 秒，放開"+finish+"。\n單次觸發或系統搜尋：按一下，停頓 1.2 秒"+finish+"。"
+            :"按住下方按鈕說話，放開"+finish+"。";
+        showReading(steps+(online?"":"\n最多測試 30 秒，不上傳。"));
         listen(true);
     }
     private static String keyLabel(KeyEvent event){
@@ -162,18 +219,30 @@ public class VoiceSetup extends Activity {
             KeyEvent.keyCodeToString(code).replace("KEYCODE_","");
     }
     private void closeTest(){
+        if(onlineConsent!=null){onlineConsent.dismiss();onlineConsent=null;}
         if(diagnostic==null)return;
         listen(false);test.cancel();held=-1;
         AlertDialog old=diagnostic;diagnostic=null;
         old.setOnDismissListener(null);old.dismiss();
     }
-    @Override protected void onPause(){closeTest();super.onPause();}
+    @Override protected void onPause(){
+        if(!remoteKeys()||test.active())closeTest();
+        super.onPause();
+    }
+    @Override protected void onStop(){
+        closeTest();
+        if(modeDialog!=null){modeDialog.dismiss();modeDialog=null;}
+        super.onStop();
+    }
+    private AlertDialog modeDialog;
     private String modeTitle(){return "語音模式："+SpeechInput.Mode.read(this).label;}
     private void selectMode(Button button){
+        if(modeDialog!=null&&modeDialog.isShowing())return;
         SpeechInput.Mode[] modes=SpeechInput.Mode.values();
         String[] options={"自動 · 依輸入欄位決定","快速辨識 · 直接使用原文","智慧潤稿 · 一律加上 AI 潤稿"};
-        new AlertDialog.Builder(this).setTitle("語音模式")
+        modeDialog=new AlertDialog.Builder(this).setTitle("語音模式")
             .setSingleChoiceItems(options,SpeechInput.Mode.read(this).ordinal(),(dialog,i)->{
+                if(dialog!=modeDialog||!modeDialog.isShowing())return;
                 modes[i].save(this);button.setText(modeTitle());dialog.dismiss();
             }).setNegativeButton("取消",null).show();
     }
@@ -204,15 +273,22 @@ public class VoiceSetup extends Activity {
     }
     @Override protected void onActivityResult(int request,int code,Intent data){
         super.onActivityResult(request,code,data);
-        if(request!=DOCUMENT||code!=RESULT_OK||data==null||data.getData()==null)return;
+        if(request!=DOCUMENT||code!=RESULT_OK)return;
         pending=null;save.setEnabled(false);summary.setText("");sttKey.setText("");llmKey.setText("");
+        if(data==null||data.getData()==null){
+            message.setText("未收到設定檔，請重新選取。原有設定未變更。");return;
+        }
+        String raw;
+        VoiceProfile profile;
         try(InputStream in=getContentResolver().openInputStream(data.getData())){
             if(in==null)throw new IllegalArgumentException();
-            String raw=VoiceApi.readText(VoiceApi.bounded(in,VoiceProfile.MAX_BYTES));
-            VoiceProfile profile=new VoiceProfile(raw);
-            summary.setText("辨識："+profile.sttModel+"（"+host(profile.stt)+"）\n潤稿："+profile.llmModel+"（"+host(profile.llm)+"）");
-            pending=raw;save.setEnabled(true);message.setText("確認這兩個端點可信，再輸入各自的金鑰。");
-        }catch(Exception invalid){message.setText("無法匯入。請確認選到支援的 Orbit 設定檔，且端點為 HTTPS。");}
+            raw=VoiceApi.readText(VoiceApi.bounded(in,VoiceProfile.MAX_BYTES));
+            profile=new VoiceProfile(raw);
+        }catch(Exception invalid){
+            message.setText("無法匯入。請確認選到支援的 Orbit 設定檔，且端點為 HTTPS。");return;
+        }
+        summary.setText("辨識："+profile.sttModel+"（"+host(profile.stt)+"）\n潤稿："+profile.llmModel+"（"+host(profile.llm)+"）");
+        pending=raw;save.setEnabled(true);message.setText("確認這兩個端點可信，再輸入各自的金鑰。");
     }
     private static String host(java.net.URI uri){return uri.getHost()+(uri.getPort()<0?"":":"+uri.getPort());}
     private void save(){

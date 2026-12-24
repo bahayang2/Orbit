@@ -12,6 +12,19 @@ import javax.crypto.spec.*;
 public final class Wire {
     public static final int PORT=42861;
     public static final int IDLE_TIMEOUT_MS=16000;
+    public static boolean splitsPair(CharSequence text,int at){
+        return at>0&&at<text.length()&&Character.isHighSurrogate(text.charAt(at-1))
+                &&Character.isLowSurrogate(text.charAt(at));
+    }
+    static boolean validText(CharSequence text){
+        for(int i=0;i<text.length();i++){
+            char c=text.charAt(i);
+            if(Character.isHighSurrogate(c)){
+                if(++i==text.length()||!Character.isLowSurrogate(text.charAt(i)))return false;
+            }else if(Character.isLowSurrogate(c))return false;
+        }
+        return true;
+    }
     public enum Edit {
         LEFT, RIGHT, BACKSPACE;
         public String request(String target){return "EDIT "+target+"\n"+name();}

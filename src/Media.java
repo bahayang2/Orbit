@@ -61,10 +61,10 @@ final class Media {
     static final class Results {
         final Set<String> exact=new LinkedHashSet<>(),shortcuts=new LinkedHashSet<>(),
                 predictions=new LinkedHashSet<>();
-        final BitSet next;
-        Results(BitSet next){this.next=next;}
+        final Words.Sounds next;
+        Results(Words.Sounds next){this.next=next;}
     }
-    Results search(String code,BitSet next){
+    Results search(String code,Words.Sounds next){
         Results hits=new Results(next);
         if(code.isEmpty())return hits;
         for(Entry e:index.getOrDefault(code.charAt(0),Collections.emptyList()))

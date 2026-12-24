@@ -6,7 +6,8 @@ public final class Invite {
     public final String address;
     final String ticket;
     public String name="";
-    private static final String PREFIX="ORBIT:1:";
+    static final String SCHEME="ORBIT:";
+    private static final String PREFIX=SCHEME+"1:";
 
     public Invite(String address,String ticket){
         this.address=address;
@@ -34,13 +35,29 @@ public final class Invite {
         int split=reply.indexOf('\n');
         String secret=split<0?reply:reply.substring(0,split);
         if(!secret.matches("PAIRED [0-9a-f]{32}"))throw new java.io.IOException("Pairing rejected");
-        name=clean(split<0?"":reply.substring(split+1));
+        name=displayName(split<0?"":reply.substring(split+1));
         return secret.substring(7);
     }
-    private static String clean(String value){
-        String text=value.replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"," ").trim();
-        if(text.isEmpty())return "電視";
-        return text.codePointCount(0,text.length())>40
-            ?text.substring(0,text.offsetByCodePoints(0,40)):text;
+    private static boolean space(char c){
+        return c<=' '||Character.getType(c)==Character.SPACE_SEPARATOR;
+    }
+    static String trimName(String value){
+        int start=0,end=value.length();
+        while(start<end&&space(value.charAt(start)))start++;
+        while(end>start&&space(value.charAt(end-1)))end--;
+        return value.substring(start,end);
+    }
+    public static String cleanLabel(String value,int limit){
+        String text=trimName(value.replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"," "));
+        return text.codePointCount(0,text.length())>limit
+            ?trimName(text.substring(0,text.offsetByCodePoints(0,limit))):text;
+    }
+    public static String displayName(String... names){
+        for(String value:names){
+            if(value==null)continue;
+            String text=cleanLabel(value,40);
+            if(!text.isEmpty())return text;
+        }
+        return "電視";
     }
 }

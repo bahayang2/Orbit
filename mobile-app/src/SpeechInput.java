@@ -22,6 +22,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import org.json.JSONException;
 
@@ -29,16 +30,17 @@ import org.json.JSONException;
 public class SpeechInput {
     public static final String MIC=Manifest.permission.RECORD_AUDIO;
     public static final String REMOTE_RECORDING="錄音中，放開後辨識";
-    public static final String PRIVACY="放開後送往辨識服務；啟用潤稿時另傳文字與提示詞。星環不保存錄音。";
+    public static final String PRIVACY="放開或單次觸發模式停頓 1.2 秒後送往辨識服務；啟用潤稿時另傳文字與提示詞。星環不保存錄音。";
     enum Mode {
         AUTO("自動"), QUICK("快速辨識"), POLISH("智慧潤稿");
         final String label;
         Mode(String label){this.label=label;}
         boolean polish(boolean search){return this==POLISH||(this==AUTO&&!search);}
         static Mode read(Context context){
-            String value=context.getSharedPreferences("voiceMode",0).getString("mode","");
+            Object value=context.getSharedPreferences("voiceMode",0).getAll().get("mode");
+            if(value==null)return AUTO;
             for(Mode mode:values())if(mode.name().equals(value))return mode;
-            return AUTO;
+            return QUICK;
         }
         void save(Context context){
             context.getSharedPreferences("voiceMode",0).edit().putString("mode",name()).apply();
@@ -51,14 +53,21 @@ public class SpeechInput {
     private final Context context;
     private final Handler main=new Handler(Looper.getMainLooper());
     private Session current;
-    private boolean searchField;
+    private volatile boolean searchField;
 
     public SpeechInput(Context context){this(context,WORKER,NETWORK);}
     SpeechInput(Context context,Executor worker){this(context,worker,worker);}
     SpeechInput(Context context,Executor worker,Executor network){
         this.context=context;this.worker=worker;this.network=network;
     }
-    public void setSearchField(boolean search){searchField=search;}
+    public boolean setSearchField(boolean search){
+        boolean previous=searchField;
+        searchField=search;
+        if(!active())return false;
+        Mode mode=Mode.read(context);
+        boolean running=current!=null?current.polish:mode.polish(previous);
+        return running!=mode.polish(search);
+    }
     public boolean active(){return current!=null;}
     public boolean finishing(){return current!=null&&current.stopped;}
     public static boolean permitted(Context context){
@@ -73,17 +82,22 @@ public class SpeechInput {
         AudioDeviceInfo select()throws RemoteMicError;
         default AudioDeviceInfo resolve(boolean last)throws RemoteMicError{return select();}
         default String origin(){return "遙控器";}
+        default boolean voiceBridge(){return false;}
+        default boolean singleTrigger(){return voiceBridge();}
     }
     public void start(RemoteInput remote,Consumer<String> status,BiConsumer<String,String> result){
-        begin(remote,status,result,false);
+        start(remote,null,status,result);
+    }
+    public void start(RemoteInput remote,BooleanSupplier valid,Consumer<String> status,BiConsumer<String,String> result){
+        begin(remote,status,result,false,valid);
     }
     void monitor(RemoteInput remote,Consumer<String> status){
-        begin(remote,status,null,true);
+        begin(remote,status,null,true,null);
     }
-    private void begin(RemoteInput remote,Consumer<String> status,BiConsumer<String,String> result,boolean local){
+    private void begin(RemoteInput remote,Consumer<String> status,BiConsumer<String,String> result,boolean local,BooleanSupplier valid){
         if(active())return;
         if(!permitted(context)){status.accept("請到星環首頁「語音輸入設定」授權麥克風。");return;}
-        Session s=new Session(remote,status,result,local);
+        Session s=new Session(remote,status,result,local,valid);
         current=s;status.accept("正在準備錄音…");
         s.arm(10000,"無法啟動錄音，請重試。");
         worker.execute(s::run);
@@ -92,7 +106,9 @@ public class SpeechInput {
         Session s=current;
         if(s==null||s.stopped)return;
         s.releasedAt=SystemClock.elapsedRealtime();
-        s.stopped=true;s.status.accept("正在結束錄音…");
+        s.stopped=true;
+        s.arm(3000,"結束錄音逾時，已取消。");
+        s.status.accept("正在結束錄音…");
     }
     public void cancel(){
         Session s=current;
@@ -120,9 +136,10 @@ public class SpeechInput {
                 offset+=count;bytes+=count;
             }
         }
-        void writeTo(OutputStream out)throws IOException{
+        void writeTo(OutputStream out,VoiceApi api)throws IOException{
             int remaining=bytes;
             for(byte[] block:blocks){
+                api.checkCancelled();
                 int n=Math.min(CHUNK,remaining);
                 out.write(block,0,n);remaining-=n;
             }
@@ -138,6 +155,7 @@ public class SpeechInput {
         private boolean detected;
         int peak,db=-96,loudest=-96;
         boolean audible(){return detected;}
+        boolean pauseReached(){return detected&&gap>=60;}
         private void observe(){
             loudest=Math.max(loudest,db);
             if(Double.isNaN(floor))floor=db;
@@ -176,6 +194,8 @@ public class SpeechInput {
         final BiConsumer<String,String> result;
         final VoiceApi api=new VoiceApi();
         final boolean local;
+        final BooleanSupplier valid;
+        final boolean single;
         final boolean polish=Mode.read(context).polish(searchField);
         volatile boolean stopped,cancelled;
         volatile long releasedAt=Long.MAX_VALUE;
@@ -194,8 +214,10 @@ public class SpeechInput {
             };
             main.postDelayed(timeout,millis);
         }
-        Session(RemoteInput remote,Consumer<String> status,BiConsumer<String,String> result,boolean local){
+        Session(RemoteInput remote,Consumer<String> status,BiConsumer<String,String> result,boolean local,BooleanSupplier valid){
+            this.valid=valid;
             this.remote=remote;this.status=status;this.result=result;this.local=local;
+            single=remote!=null&&remote.singleTrigger();
         }
         void message(String text,boolean whileRecording){main.post(()->{
             if(current==this&&(!whileRecording||!stopped))status.accept(text);
@@ -206,6 +228,7 @@ public class SpeechInput {
             if(text==null)status.accept(notice);else result.accept(text,notice);
         });}
         void run(){
+            if(cancelled)return;
             VoiceProfile.Access access;
             try{access=local?null:VoiceProfile.load(context);}
             catch(Exception e){done(null,VoiceProfile.readError(e));return;}
@@ -218,9 +241,12 @@ public class SpeechInput {
             catch(IOException|RuntimeException e){done(null,"無法錄音，請檢查麥克風或改用手機。");return;}
             if(cancelled)return;
             if(local){done(null,report);return;}
-            if(pcm==null){done(null,"沒有收到語音，請按住語音鍵再說話。");return;}
+            if(pcm==null){done(null,single?"未收到語音，已取消。":"沒有收到語音，請按住語音鍵再說話。");return;}
             main.post(()->{
                 if(current!=this)return;
+                if(valid!=null&&!valid.getAsBoolean()){
+                    done(null,"輸入位置已變更，未送出錄音。");return;
+                }
                 arm(50000,"語音辨識逾時，請重試。");
                 status.accept("正在辨識語音…");
                 dispatch(()->recognize(access,pcm));
@@ -245,12 +271,20 @@ public class SpeechInput {
         }
         void beginPolish(VoiceProfile.Access access,String raw){
             if(current!=this)return;
+            if(valid!=null&&!valid.getAsBoolean()){
+                done(null,"輸入位置已變更，未送出潤稿。");return;
+            }
             original=raw;
             arm(30000,"潤稿逾時，");
             status.accept("正在 AI 潤稿…");
             dispatch(()->{
                 if(cancelled)return;
-                try{done(api.polish(access,raw),"");}
+                try{
+                    if(!Mode.read(context).polish(searchField)){
+                        done(raw,"語音模式已變更，已保留原始轉寫。");return;
+                    }
+                    done(api.polish(access,raw),"");
+                }
                 catch(IOException|JSONException|RuntimeException e){done(raw,error("潤稿",e)+"已保留原始轉寫。");}
             });
         }
@@ -269,21 +303,24 @@ public class SpeechInput {
             return null;
         }
         String report="沒有收到音訊，請按住按鍵再說話。";
+        boolean wasMuted,sourceChanged;
         String source(AudioDeviceInfo actual){
-            String device=actual==null?"音源待確認":actual.getProductName().toString();
-            if(device.length()>16)device=device.substring(0,16);
-            return (remote==null?"系統":remote.origin())+" · "+device;
+            CharSequence product=actual==null?null:actual.getProductName();
+            String device=product==null?"":Invite.cleanLabel(product.toString(),16);
+            return (remote==null?"系統":remote.origin())+" · "+(device.isEmpty()?"音源待確認":device);
         }
-        String reading(AudioRecord recorder,Level level,long elapsed,boolean finished){
-            AudioDeviceInfo actual=recorder.getRoutedDevice();
+        String reading(AudioRecord recorder,AudioDeviceInfo actual,Level level,long elapsed,boolean finished,boolean atLimit){
             AudioRecordingConfiguration config=Build.VERSION.SDK_INT>=29?recorder.getActiveRecordingConfiguration():null;
             String muted=Build.VERSION.SDK_INT<29||config==null?"未知":config.isClientSilenced()?"是":"否";
+            if("是".equals(muted))wasMuted=true;
             String route=actual==null?"路由未知":"路由 #"+actual.getId();
             String summary=level.label(elapsed,source(actual))+"\n"+route+" · 系統靜音："+muted;
             if(!finished)return summary+" · "+(level.audible()?"有有效聲音":"請說話");
             summary+=" · 最高 "+level.loudest+" dBFS\n";
-            if(!stopped)return summary+"已達上限，未收到放開。請再按住並放開。";
+            if(atLimit)return summary+"已達上限，請在時限內結束測音。";
             if("是".equals(muted))return summary+"系統已靜音，請關閉其他語音服務再試。";
+            if(wasMuted)return summary+"測音期間曾被系統靜音，請關閉其他語音服務再試。";
+            if(sourceChanged)return summary+"測音期間音源已變更，請重新測音。";
             if(actual==null)return summary+"無法確認音源，請檢查連線後再試。";
             if(!level.audible())return summary+"未偵測到有效聲音，請靠近麥克風重試。";
             if(remote==null)return summary+"系統麥克風已收到有效聲音。";
@@ -291,6 +328,11 @@ public class SpeechInput {
                 return summary+"系統音源有聲，未確認是遙控器。";
             if(!"否".equals(muted))return summary+"有有效聲音，系統靜音狀態未知。";
             return summary+("指定".equals(remote.origin())?"按鍵與指定音源測試通過。":"遙控器按鍵與收音測試通過。");
+        }
+        void rejectMuted(boolean muted)throws RemoteMicError{
+            if(muted)
+                throw new RemoteMicError(remote==null?"系統已將麥克風靜音，未送出錄音。請關閉其他語音服務。":
+                        "系統已將遙控器錄音靜音，請關閉其他語音服務。");
         }
         Pcm record(int seconds)throws IOException {
             AudioDeviceInfo input=selectInput();
@@ -301,7 +343,8 @@ public class SpeechInput {
             int rate=VoiceApi.RATE,maxBytes=rate*2*seconds;
             int min=AudioRecord.getMinBufferSize(rate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
             if(min<=0)throw new IOException("Audio format unavailable");
-            AudioRecord recorder=new AudioRecord(MediaRecorder.AudioSource.MIC,rate,
+            boolean bridge=remote!=null&&remote.voiceBridge();
+            AudioRecord recorder=new AudioRecord(bridge?MediaRecorder.AudioSource.VOICE_RECOGNITION:MediaRecorder.AudioSource.MIC,rate,
                 AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(min,4096));
             Pcm out=new Pcm();
             try{
@@ -311,15 +354,19 @@ public class SpeechInput {
                 if(stopped||cancelled)return null;
                 recorder.startRecording();
                 if(recorder.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException("Mic not recording");
-                main.post(()->{if(current==this)arm((seconds+3)*1000L,"錄音逾時，已取消。");});
-                boolean waitingForRoute=input!=null;
-                String recording=local?"本機測音中，放開結束":remote==null?"正在錄音… 放開後轉寫":
+                main.post(()->{if(current==this&&!stopped)arm((seconds+3)*1000L,"錄音逾時，已取消。");});
+                boolean waitingForRoute=input!=null||bridge;
+                String bridgeAddress=null;
+                String recording=single?(local?"本機測音，停頓結束，不上傳":"錄音中，停頓 1.2 秒自動送出，OK 提早送出"):local?"本機測音中，放開結束":remote==null?"正在錄音… 放開後轉寫":
                         input==null?"系統麥克風錄音中，放開後辨識":REMOTE_RECORDING;
                 if(!waitingForRoute)message(recording,true);
                 long start=SystemClock.elapsedRealtime(),deadline=start+seconds*1000L,next=start+150;
+                long ready=start,emptySince=-1;
                 byte[] buffer=new byte[2048];
                 Level level=new Level();
-                int received=0;
+                AudioDeviceInfo captured=null;
+                boolean hasSamples=false;
+                int received=0,nextMuteCheck=0;
                 while(!stopped&&!cancelled&&received<maxBytes&&SystemClock.elapsedRealtime()<deadline){
                     int n=recorder.read(buffer,0,Math.min(buffer.length,maxBytes-received),
                         AudioRecord.READ_NON_BLOCKING);
@@ -327,47 +374,95 @@ public class SpeechInput {
                     AudioDeviceInfo actual=recorder.getRoutedDevice();
                     long now=SystemClock.elapsedRealtime();
                     if(waitingForRoute){
-                        if(now-start>=600)throw new RemoteMicError("遙控器音訊路由逾時，請重新按住再試。");
-                        if(actual==null){
+                        if(now-start>=(bridge?2500:600)){
+                            if(bridge)android.util.Log.w("Orbit","voice.bridge timeout type="+(actual==null?-1:actual.getType()));
+                            throw new RemoteMicError(single?"找不到遙控器音源，請再按一下麥克風鍵。":"遙控器音訊路由逾時，請重新按住再試。");
+                        }
+                        // SK1 opens the built-in mic first. Never retain audio from that route.
+                        if(actual==null||(bridge&&(actual.getType()!=25||Build.VERSION.SDK_INT<28||
+                                actual.getAddress()==null||!actual.getAddress().contains("mixr:")))){
                             received+=n;
                             if(n==0)SystemClock.sleep(10);
                             continue;
                         }
+                        if(bridge){
+                            input=actual;
+                            bridgeAddress=actual.getAddress();
+                            android.util.Log.i("Orbit","voice.bridge connected id="+input.getId());
+                            ready=now;
+                            waitingForRoute=false;
+                            message(recording,true);
+                            continue;
+                        }
                     }
-                    if(input!=null&&(n>0||waitingForRoute)){
-                        if(actual==null||actual.getId()!=input.getId())
+                    if(input!=null){
+                        if(actual==null||actual.getId()!=input.getId()||
+                                (bridge&&(actual.getType()!=25||Build.VERSION.SDK_INT<28||
+                                        !bridgeAddress.equals(actual.getAddress()))))
                             throw new RemoteMicError("錄音未連到遙控器，已取消。");
-                        if(waitingForRoute){waitingForRoute=false;message(recording,true);}
+                        if(waitingForRoute){waitingForRoute=false;ready=now;message(recording,true);}
+                    }
+                    if(!hasSamples&&n==0&&now-ready>=5000)
+                        throw new RemoteMicError("麥克風 5 秒未收到音訊，請檢查音源後重試。");
+                    // Silence supplies PCM; sustained empty reads after capture starts do not.
+                    if(hasSamples&&n==0){
+                        if(emptySince<0)emptySince=now;
+                        else if(now-emptySince>=1500)
+                            throw new RemoteMicError("麥克風收音中斷，已取消，未送出錄音。");
+                    }else emptySince=-1;
+                    // Local diagnostics count PCM without retaining it.
+                    if(Build.VERSION.SDK_INT>=29&&n>0&&received>=nextMuteCheck){
+                        AudioRecordingConfiguration active=recorder.getActiveRecordingConfiguration();
+                        if(active!=null&&active.isClientSilenced()){
+                            if(!local)rejectMuted(true);
+                            wasMuted=true;
+                        }
+                        nextMuteCheck=received+rate*2/10;
+                    }
+                    if(n>0){
+                        if(local&&hasSamples&&captured!=actual&&
+                                (captured==null||actual==null||captured.getId()!=actual.getId()))
+                            sourceChanged=true;
+                        captured=actual;
+                        hasSamples=true;
                     }
                     level.add(buffer,n);
+                    if(single&&!level.audible()&&now-ready>=5000)
+                        throw new RemoteMicError("5 秒未偵測到語音，已取消，未送出。");
                     if(now>=next&&local){
-                        report=reading(recorder,level,now-start,false);
+                        report=reading(recorder,captured,level,now-start,false,false);
                         message(report,true);next=now+200;
                     }else if(now>=next){
-                        String tip=now-start>1000&&!level.audible()?"靠近麥克風說話":"放開辨識";
+                        String tip=single?"停頓 1.2 秒自動送出 · OK 提早送出":now-start>1000&&!level.audible()?"靠近麥克風說話":"放開辨識";
                         message(level.label(now-start,source(actual))+" · "+tip,true);
                         next=now+200;
                     }
                     if(n==0){SystemClock.sleep(10);continue;}
                     received+=n;
                     if(!local)out.append(buffer,n);
+                    if(single&&level.pauseReached()&&!stopped){
+                        releasedAt=now;
+                        stopped=true;
+                        main.post(()->{if(current==this)arm(3000,"結束錄音逾時，已取消。");});
+                        android.util.Log.i("Orbit","voice.pause local="+local);
+                    }
                 }
                 if(cancelled)return null;
                 if(waitingForRoute)throw new RemoteMicError("未確認遙控器音訊路由，未送出錄音。");
+                boolean atLimit=!releasedBeforeLimit(deadline,received,maxBytes);
                 if(local){
-                    report=reading(recorder,level,SystemClock.elapsedRealtime()-start,true)+"\n本機測試結束，未上傳。";
+                    report=reading(recorder,captured,level,SystemClock.elapsedRealtime()-start,true,atLimit)+"\n本機測試結束，未上傳。";
                     return null;
                 }
-                if(!releasedBeforeLimit(deadline,received,maxBytes))
+                if(atLimit)
                     throw new RemoteMicError("已達錄音上限，已取消，未送出錄音。");
+                AudioRecordingConfiguration config=Build.VERSION.SDK_INT>=29?recorder.getActiveRecordingConfiguration():null;
+                boolean muted=Build.VERSION.SDK_INT>=29&&config!=null&&config.isClientSilenced();
                 if(remote!=null){
-                    AudioDeviceInfo routed=recorder.getRoutedDevice();
-                    AudioRecordingConfiguration config=Build.VERSION.SDK_INT>=29?recorder.getActiveRecordingConfiguration():null;
-                    boolean muted=Build.VERSION.SDK_INT>=29&&config!=null&&config.isClientSilenced();
-                    android.util.Log.i("Orbit","remote.capture device="+(routed==null?"unknown":routed.getId())+" samples="+out.size()/2+
+                    android.util.Log.i("Orbit","remote.capture device="+(captured==null?"unknown":captured.getId())+" samples="+out.size()/2+
                         " peak="+level.peak+" silenced="+(config==null?"unknown":Boolean.toString(muted)));
-                    if(muted)throw new RemoteMicError("系統已將遙控器錄音靜音，請關閉其他語音服務。");
                 }
+                rejectMuted(muted);
                 return level.audible()?out:null;
             }finally{
                 try{if(recorder.getRecordingState()==AudioRecord.RECORDSTATE_RECORDING)recorder.stop();}

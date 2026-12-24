@@ -119,8 +119,15 @@ public final class Scan extends Activity {
             String choice=null;
             Size size=null;
             CameraCharacteristics selected=null;
+            boolean lostCamera=false;
             for(String id:manager.getCameraIdList()){
-                CameraCharacteristics info=manager.getCameraCharacteristics(id);
+                CameraCharacteristics info;
+                try{info=manager.getCameraCharacteristics(id);}
+                catch(CameraAccessException|IllegalArgumentException unavailable){
+                    lostCamera=true;
+                    continue;
+                }
+                if(info.get(CameraCharacteristics.SENSOR_ORIENTATION)==null)continue;
                 Size candidate=commonSize(info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP));
                 if(candidate==null)continue;
                 boolean back=Integer.valueOf(CameraCharacteristics.LENS_FACING_BACK)
@@ -128,7 +135,7 @@ public final class Scan extends Activity {
                 if(choice==null||back){choice=id;size=candidate;selected=info;}
                 if(back)break;
             }
-            if(choice==null){fail("找不到可用的相機。請使用配備相機的裝置掃描。");return;}
+            if(choice==null){fail(lostCamera?UNAVAILABLE:"找不到可用的相機。請使用配備相機的裝置掃描。");return;}
             preview(manager,choice,selected,size);
         }catch(CameraAccessException|RuntimeException e){fail(UNAVAILABLE);}
     }
@@ -139,9 +146,16 @@ public final class Scan extends Activity {
         Size[] frames=map.getOutputSizes(ImageFormat.YUV_420_888);
         if(display==null||frames==null)return null;
         Size best=null;
+        int bestDistance=Integer.MAX_VALUE,bestShortDistance=Integer.MAX_VALUE;
+        java.util.List<Size> previews=Arrays.asList(display);
         for(Size size:frames){
-            if(size.getWidth()>1920||size.getHeight()>1080||!Arrays.asList(display).contains(size))continue;
-            if(best==null||Math.abs(size.getWidth()-1280)<Math.abs(best.getWidth()-1280))best=size;
+            int longest=Math.max(size.getWidth(),size.getHeight());
+            int shortest=Math.min(size.getWidth(),size.getHeight());
+            if(longest>1920||shortest>1080||!previews.contains(size))continue;
+            int distance=Math.abs(longest-1280),shortDistance=Math.abs(shortest-720);
+            if(distance<bestDistance||(distance==bestDistance&&shortDistance<bestShortDistance)){
+                best=size;bestDistance=distance;bestShortDistance=shortDistance;
+            }
         }
         return best;
     }
@@ -162,14 +176,19 @@ public final class Scan extends Activity {
         view.setSecure(true);
         view.getHolder().setFixedSize(width,height);
         view.getHolder().addCallback(new SurfaceHolder.Callback(){
+            private Capture owned;
             public void surfaceCreated(SurfaceHolder holder){}
             public void surfaceChanged(SurfaceHolder holder,int format,int w,int h){
-                if(!resumed||isFinishing()||active!=null||w!=width||h!=height)return;
-                active=new Capture(holder.getSurface(),size,info);
+                if(!resumed||isFinishing()||view.getParent()!=finder||active!=null||w!=width||h!=height)return;
+                owned=active=new Capture(holder.getSurface(),size,info);
+                main.postDelayed(owned.firstFrameTimeout,10000);
                 try{manager.openCamera(id,active,main);}
                 catch(CameraAccessException|RuntimeException e){fail(UNAVAILABLE);}
             }
-            public void surfaceDestroyed(SurfaceHolder holder){stopCapture();}
+            public void surfaceDestroyed(SurfaceHolder holder){
+                if(active==owned)stopCapture();
+                owned=null;
+            }
         });
         finder.addView(view,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
     }
@@ -178,6 +197,7 @@ public final class Scan extends Activity {
         Capture old=active;
         active=null;
         if(old==null)return;
+        main.removeCallbacks(old.firstFrameTimeout);
         if(old.session!=null)old.session.close();
         if(old.device!=null)old.device.close();
         if(old.frames!=null){
@@ -198,7 +218,10 @@ public final class Scan extends Activity {
         CameraCaptureSession session;
         ImageReader frames;
         byte[] luminance;
-        long nextFrame;
+        volatile long nextFrame;
+        final Runnable firstFrameTimeout=()->{
+            if(active==this&&nextFrame==0)fail("相機啟動後 10 秒未收到畫面，請重新開啟掃描。");
+        };
 
         Capture(Surface display,Size size,CameraCharacteristics info){
             this.display=display;this.size=size;this.info=info;
@@ -253,6 +276,7 @@ public final class Scan extends Activity {
                 if(luminance==null)luminance=new byte[w*h];
                 Image.Plane y=image.getPlanes()[0];
                 String text=readQR(y.getBuffer(),y.getRowStride(),w,h,luminance);
+                if(text==null)return;
                 main.post(()->{
                     if(active!=this||isFinishing())return;
                     setResult(RESULT_OK,new Intent().putExtra("qr",text));
@@ -268,13 +292,34 @@ public final class Scan extends Activity {
 
     private static String readQR(ByteBuffer y,int stride,int width,int height,byte[] pixels) throws ReaderException{
         // YUV_420_888 has one byte per Y sample, but rows can include padding.
-        int offset=y.position();
-        for(int row=0;row<height;row++){
-            y.position(offset+row*stride);
-            y.get(pixels,row*width,width);
+        if(stride==width)y.get(pixels,0,width*height);
+        else{
+            int offset=y.position();
+            for(int row=0;row<height;row++){
+                y.position(offset+row*stride);
+                y.get(pixels,row*width,width);
+            }
         }
         PlanarYUVLuminanceSource source=new PlanarYUVLuminanceSource(pixels,width,height,0,0,width,height,false);
         BinaryBitmap bitmap=new BinaryBitmap(new HybridBinarizer(source));
-        return new QRCodeReader().decode(bitmap,Collections.singletonMap(DecodeHintType.TRY_HARDER,true)).getText();
+        QRCodeReader reader=new QRCodeReader();
+        String text;
+        try{
+            text=decodeQR(reader,bitmap);
+        }catch(ReaderException normalFailed){
+            // TV color inversion: reuse the frame's binary matrix, not a second camera buffer.
+            bitmap.getBlackMatrix().flip();
+            text=decodeQR(reader,bitmap);
+        }
+        return text.startsWith(Invite.SCHEME)?text:null;
+    }
+
+    private static String decodeQR(QRCodeReader reader,BinaryBitmap bitmap) throws ReaderException{
+        try{
+            return reader.decode(bitmap,Collections.singletonMap(DecodeHintType.TRY_HARDER,true)).getText();
+        }catch(ReaderException detectionFailed){
+            // A clean, axis-aligned TV code can still confuse finder-pattern detection.
+            return reader.decode(bitmap,Collections.singletonMap(DecodeHintType.PURE_BARCODE,true)).getText();
+        }
     }
 }
