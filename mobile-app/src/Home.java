@@ -10,31 +10,58 @@ import android.view.*;
 import android.view.inputmethod.*;
 import android.widget.*;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import static tw.local.orbitphone.Style.*;
 
 public final class Home extends Activity {
     private static final int SCAN=1, LIMIT=65536;
-    private final SpeechInput speech=new SpeechInput(this);
     private String address,secret,token,lastTarget,tvId;
     private PairStore.Pair connectedPair;
     private java.util.List<PairStore.Pair> pairs=new java.util.ArrayList<>();
     private String destination="",destinationApp="";
-    private String draftApp,draftTv,draftTarget,voiceTarget;
-    private int voiceStart,voiceEnd;
+    private String draftApp,draftTv,draftTarget;
     private android.app.AlertDialog confirmation,unpairConfirmation;
     private int generation,bytes;
     private boolean foreground,sending,joining;
-    private enum VoiceTouch { NONE, RECORD, STOP, ORIGINAL }
-    private VoiceTouch voiceTouch=VoiceTouch.NONE;
-    private final java.util.Set<String> privateTargets=new java.util.HashSet<>();
     private final java.util.Set<String> revokedTargets=new java.util.HashSet<>();
-    private TextView status,count,notice,voiceStatus;
+    private TextView status,count,notice;
     private LinearLayout input;
     private EditText draft;
-    private Button scan,send,forget,picker,voice;
+    private Button scan,send,forget,picker;
     private final Button[] edits=new Button[Wire.Edit.values().length];
+    private Button heldEdit;
+    private final Runnable repeatEdit=new Runnable(){
+        @Override public void run(){
+            Button button=heldEdit;
+            if(button==null)return;
+            // A slow TV must not build up a backlog of deletes after release.
+            if(!sending)button.performClick();
+            if(heldEdit==button)button.postDelayed(this,100);
+        }
+    };
+    private void stopRepeat(){
+        if(heldEdit==null)return;
+        heldEdit.removeCallbacks(repeatEdit);
+        heldEdit.setPressed(false);
+        heldEdit=null;
+    }
+    private boolean touchEdit(View v,MotionEvent event){
+        int action=event.getActionMasked();
+        if(action==MotionEvent.ACTION_DOWN){
+            if(heldEdit!=null){stopRepeat();return true;}
+            heldEdit=(Button)v;
+            v.setPressed(true);
+            v.postDelayed(repeatEdit,500);
+            v.performClick();
+        }else if(v==heldEdit&&(action!=MotionEvent.ACTION_MOVE||!VoiceSetup.stayedInside(v,event))){
+            stopRepeat();
+        }
+        return true;
+    }
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);
+        if(!focused)stopRepeat();
+    }
     private final java.util.ArrayDeque<Wire.Edit> pending=new java.util.ArrayDeque<>();
     private Link link;
     private ConnectivityManager.NetworkCallback callback;
@@ -101,41 +128,6 @@ public final class Home extends Activity {
             return false;
         });
         ui.add(input,draft,0);
-        voice=ui.button("按住語音輸入",false,v->{
-            if(speech.polishing())speech.useOriginal();
-            else if(speech.active())finishVoice();
-            else beginVoice();
-        });
-        voice.setOnTouchListener((v,event)->{
-            int action=event.getActionMasked();
-            if(action==MotionEvent.ACTION_DOWN){
-                if(speech.finishing()){
-                    voiceTouch=speech.polishing()?VoiceTouch.ORIGINAL:VoiceTouch.NONE;
-                    v.setPressed(voiceTouch==VoiceTouch.ORIGINAL);
-                    return true;
-                }
-                v.getParent().requestDisallowInterceptTouchEvent(true);
-                voiceTouch=speech.active()?VoiceTouch.STOP:VoiceTouch.RECORD;
-                v.setPressed(true);
-                if(voiceTouch==VoiceTouch.RECORD)beginVoice();
-            }else if(voiceTouch!=VoiceTouch.NONE){
-                boolean cancel=action==MotionEvent.ACTION_CANCEL||action==MotionEvent.ACTION_POINTER_DOWN||
-                    !VoiceSetup.stayedInside(v,event);
-                if(cancel||action==MotionEvent.ACTION_UP){
-                    VoiceTouch held=voiceTouch;
-                    releaseVoiceTouch();
-                    if(held==VoiceTouch.ORIGINAL){
-                        if(!cancel&&speech.polishing())speech.useOriginal();
-                    }else if(!cancel)finishVoice();
-                    else if(held==VoiceTouch.RECORD&&speech.active()){speech.cancel();showVoiceStatus("已取消語音輸入。");}
-                }
-            }
-            return true;
-        });
-        ui.add(input,voice,XS);
-        voiceStatus=ui.line(SpeechInput.PRIVACY,NOTE,MUTED);
-        voiceStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        ui.add(input,voiceStatus,XS);
         count=ui.line("",NOTE,MUTED);
         count.setGravity(Gravity.END);
         ui.add(input,count,XS);
@@ -146,6 +138,7 @@ public final class Home extends Activity {
         for(Wire.Edit edit:Wire.Edit.values()){
             int i=edit.ordinal();
             Button button=ui.button(labels[i],false,v->send(edit));
+            button.setOnTouchListener(this::touchEdit);
             button.setPadding(ui.dp(XS),ui.dp(MD),ui.dp(XS),ui.dp(MD));
             button.setContentDescription("電視"+labels[i].substring(2));
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);
@@ -193,7 +186,6 @@ public final class Home extends Activity {
                 bytes+=draftBytes(s,start,count)-removed;
             }
             public void afterTextChanged(Editable s){
-                if(speech.active()){speech.cancel();voiceStatus.setText("草稿已變更，已取消語音輸入。");}
                 if(s.length()==0){draftApp=draftTv=draftTarget=null;}
                 else if(draftApp==null){
                     draftApp=token==null?"":destinationApp;draftTv=tvId;draftTarget=token;
@@ -229,7 +221,6 @@ public final class Home extends Activity {
             return;
         }
         disconnect();
-        privateTargets.remove(tvId);
         revokedTargets.remove(tvId);
         draft.setText("");
         pairs=PairStore.list(this);
@@ -421,57 +412,10 @@ public final class Home extends Activity {
         notice.setText("手機和電視請連到同一個網路。\n\n在電視開啟「星環注音 TV」，選擇「手機輸入」，再用手機掃描畫面上的 QR Code。");
         refresh();
     }
-    private void finishVoice(){
-        if(voiceStart!=draft.getSelectionStart()||voiceEnd!=draft.getSelectionEnd()){
-            speech.cancel();
-            showVoiceStatus("輸入位置已變更，已取消語音輸入。");
-        }else speech.stop();
-    }
-    private void beginVoice(){
-        if(!foreground||secret==null||sending||joining||privateTargets.contains(tvId)||speech.active())return;
-        int start=draft.getSelectionStart(),end=draft.getSelectionEnd();
-        if(Wire.splitsPair(draft.getText(),start)||Wire.splitsPair(draft.getText(),end)){
-            showVoiceStatus("選取位置切開了字元，請重新選取後再錄音。");
-            return;
-        }
-        String tv=tvId,target=token;
-        voiceTarget=target;
-        voiceStart=start;voiceEnd=end;
-        speech.start(this::showVoiceStatus,(text,notice)->{
-            if(!foreground||privateTargets.contains(tvId)||!java.util.Objects.equals(tv,tvId)||
-                    (target!=null&&!target.equals(token))||
-                    start!=draft.getSelectionStart()||end!=draft.getSelectionEnd()){
-                showVoiceStatus("輸入位置已變更，未將語音加入草稿。");return;
-            }
-            Editable value=draft.getText();
-            int from=start<0||end<0?value.length():Math.min(start,end);
-            int to=start<0||end<0?value.length():Math.max(start,end);
-            int newBytes=bytes+text.getBytes(StandardCharsets.UTF_8).length-
-                value.subSequence(from,to).toString().getBytes(StandardCharsets.UTF_8).length;
-            if(newBytes>LIMIT){showVoiceStatus("草稿超過上限，未加入語音文字。");return;}
-            value.replace(from,to,text);
-            if(target==null)draftApp=""; // An unbound draft still requires destination confirmation.
-            draft.setSelection(from+text.length());
-            showVoiceStatus(notice+"已加入草稿；確認後再傳送至電視。");
-        });
-    }
-    private void showVoiceStatus(String message){
-        boolean meter=message.contains("dBFS");
-        voiceStatus.setAccessibilityLiveRegion(meter?View.ACCESSIBILITY_LIVE_REGION_NONE:View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        voiceStatus.setText(message);
-        if(!meter)refresh();
-    }
-    private void releaseVoiceTouch(){
-        voiceTouch=VoiceTouch.NONE;
-        voice.setPressed(false);
-        voice.getParent().requestDisallowInterceptTouchEvent(false);
-    }
     private static void label(Button button,String text){
         if(!text.contentEquals(button.getText()))button.setText(text);
     }
     private void refresh(){
-        if(voiceTouch!=VoiceTouch.NONE&&(voiceTouch==VoiceTouch.ORIGINAL?
-                !speech.polishing():!speech.active()||speech.finishing()))releaseVoiceTouch();
         boolean linked=secret!=null;
         input.setVisibility(linked?View.VISIBLE:View.GONE);
         picker.setVisibility(pairs.isEmpty()?View.GONE:View.VISIBLE);
@@ -486,14 +430,9 @@ public final class Home extends Activity {
         scan.setEnabled(!pairListUnavailable&&!joining&&!sending);
         boolean ready=linked&&foreground&&!joining&&token!=null;
         boolean editing=!pending.isEmpty();
-        for(Button button:edits)button.setEnabled(ready&&!speech.active()&&(!sending||editing)&&pending.size()<12);
-        send.setEnabled(ready&&!sending&&!speech.active()&&bytes>0&&bytes<=LIMIT);
-        boolean polishing=speech.polishing(),processing=speech.finishing()&&!polishing;
-        voice.setEnabled(linked&&foreground&&!joining&&!sending&&!processing&&!privateTargets.contains(tvId));
-        String phase=polishing?"使用原文，跳過潤稿":processing?"正在處理…":null;
-        label(voice,phase!=null?phase:speech.active()?"放開轉寫，滑出取消":"按住語音輸入");
-        String click=phase!=null?phase:speech.active()?"結束錄音並轉寫":"開始語音輸入";
-        if(!click.equals(voice.getContentDescription()))voice.setContentDescription(click);
+        for(Button button:edits)button.setEnabled(ready&&(!sending||editing)&&pending.size()<12);
+        if(heldEdit!=null&&!heldEdit.isEnabled())stopRepeat();
+        send.setEnabled(ready&&!sending&&bytes>0&&bytes<=LIMIT);
         count.setText((bytes>LIMIT?"超出上限  ":"")+bytes+" / "+LIMIT+" 位元組");
         count.setTextColor(bytes>LIMIT?ERROR:MUTED);
     }
@@ -524,7 +463,6 @@ public final class Home extends Activity {
     }
     private void closeLink(){
         if(unpairConfirmation!=null){unpairConfirmation.dismiss();unpairConfirmation=null;}
-        if(speech.active()){speech.cancel();voiceStatus.setText("已取消語音輸入。");}
         dismissConfirmation();
         if(bytes>0)draftApp="";
         if(callback!=null){
@@ -544,6 +482,7 @@ public final class Home extends Activity {
         unsentEdits=0;
     }
     private void discardPending(){
+        stopRepeat();
         // The first edit is already in flight; only the rest are known unsent.
         if(pending.size()>1)unsentEdits=pending.size()-1;
         pending.clear();
@@ -720,14 +659,6 @@ public final class Home extends Activity {
                 lastTarget=token;
             }
             if(token==null||!token.equals(previous))discardPending();
-            if(reply.equals("BLOCKED"))privateTargets.add(tvId);
-            else if(token!=null)privateTargets.remove(tvId);
-            if(privateTargets.contains(tvId)&&speech.active()){
-                speech.cancel();voiceStatus.setText("電視目前是私人欄位，已取消語音輸入。");
-            }else if(speech.active()&&voiceTarget!=null&&
-                    (token!=null&&!voiceTarget.equals(token)||reply.equals("OFF")||reply.equals("REVOKED"))){
-                speech.cancel();voiceStatus.setText("電視輸入位置已變更，已取消語音輸入。");
-            }
             String label;
             switch(reply){
                 case "BLOCKED":label="私人欄位 · 請用電視鍵盤輸入";break;
@@ -818,7 +749,7 @@ public final class Home extends Activity {
                 notice.setText(!typing?"電視已接收操作。":"OK".equals(reply)?"電視已接收文字。":"已放入電視草稿，請在電視按「搜尋」。");
                 if(typing&&!unchanged&&bytes>0)notice.append("已保留編輯後的草稿。");
                 deliveryNotice=typing?notice.getText().toString():null;
-                if(reply.equals("BOUNDARY"))notice.setText("已到文字邊界。");
+                if(reply.equals("BOUNDARY")){stopRepeat();notice.setText("已到文字邊界。");}
             }else{
                 discardPending();
                 if("BLOCKED".equals(reply))notice.setText("私人欄位不接受手機輸入。");

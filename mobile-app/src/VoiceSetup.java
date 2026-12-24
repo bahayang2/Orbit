@@ -42,7 +42,7 @@ public class VoiceSetup extends Activity {
         current=line(root,"");
         line(root,keyboardPrivacy());
         button(root,modeTitle(),v->selectMode((Button)v));
-        line(root,"自動：搜尋欄只辨識，其他欄位和手機草稿加上潤稿。");
+        line(root,"自動：搜尋欄只辨識，其他欄位加上潤稿。");
         sourceControls(root);
         button(root,remoteKeys()?"麥克風診斷 · 遙控器相容性測試":"麥克風診斷 · 僅限本機",v->diagnose(false));
         button(root,"測試辨識…",v->confirmOnline());
