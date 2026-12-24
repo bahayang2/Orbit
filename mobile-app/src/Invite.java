@@ -30,7 +30,11 @@ public final class Invite {
         return new Invite(parts[0],parts[2]);
     }
     public String exchange()throws java.io.IOException,java.security.GeneralSecurityException{
-        String reply=Wire.request(address,ticket,"PAIR");
+        return exchange("");
+    }
+    public String exchange(String device)throws java.io.IOException,java.security.GeneralSecurityException{
+        String model=cleanLabel(device==null?"":device,40);
+        String reply=Wire.request(address,ticket,model.isEmpty()?"PAIR":"PAIR\n"+model);
         if("STORE_FAILED".equals(reply))return reply;
         int split=reply.indexOf('\n');
         String secret=split<0?reply:reply.substring(0,split);

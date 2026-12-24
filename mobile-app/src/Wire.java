@@ -44,7 +44,7 @@ public final class Wire {
         for(byte b:randomBytes(16))s.append(Integer.toHexString(256+(b&255)).substring(1));
         return s.toString();
     }
-    private final SecretKeySpec key;
+    private SecretKeySpec key;
     private final DataInputStream in;
     private final DataOutputStream out;
     private final byte[] challenge;
@@ -57,10 +57,7 @@ public final class Wire {
         this.socket=socket;
         this.server=server;
         socket.setTcpNoDelay(true);
-        if(!hex.matches("[0-9a-fA-F]{32}"))throw new IOException("Invalid key");
-        byte[] raw=new byte[16];
-        for(int i=0;i<16;i++)raw[i]=(byte)Integer.parseInt(hex.substring(i*2,i*2+2),16);
-        key=new SecretKeySpec(raw,"AES");
+        key=decodeKey(hex);
         in=new DataInputStream(socket.getInputStream());
         out=new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));
         if(server){
@@ -71,6 +68,12 @@ public final class Wire {
             challenge=new byte[16];
             in.readFully(challenge);
         }
+    }
+    private static SecretKeySpec decodeKey(String hex)throws IOException{
+        if(!hex.matches("[0-9a-fA-F]{32}"))throw new IOException("Invalid key");
+        byte[] raw=new byte[16];
+        for(int i=0;i<16;i++)raw[i]=(byte)Integer.parseInt(hex.substring(i*2,i*2+2),16);
+        return new SecretKeySpec(raw,"AES");
     }
     private Cipher cipher(int mode,byte[] nonce)throws GeneralSecurityException{
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
@@ -93,12 +96,36 @@ public final class Wire {
         out.flush();
     }
     public String receive()throws IOException,GeneralSecurityException{
+        return receive(null);
+    }
+    // Older phones send no identifier. Authenticate the same first frame against the grant snapshot.
+    private int authenticatedIndex;
+    public int authenticatedIndex(){return authenticatedIndex;}
+    public String receiveFirst(java.util.List<String> grants)throws IOException,GeneralSecurityException{
+        if(!server||received!=0||grants.isEmpty())throw new IOException("Invalid handshake");
+        return receive(grants);
+    }
+    private String receive(java.util.List<String> grants)throws IOException,GeneralSecurityException{
         int size=in.readInt();
         if(size<17||size>65728)throw new IOException("Invalid frame");
         byte[] nonce=new byte[12],data=new byte[size];
         in.readFully(nonce);
         in.readFully(data);
-        byte[] clear=cipher(Cipher.DECRYPT_MODE,nonce).doFinal(data);
+        byte[] clear;
+        if(grants==null)clear=cipher(Cipher.DECRYPT_MODE,nonce).doFinal(data);
+        else{
+            for(int i=0;;i++){
+                key=decodeKey(grants.get(i));
+                received=0;
+                try{clear=cipher(Cipher.DECRYPT_MODE,nonce).doFinal(data);}
+                catch(javax.crypto.BadPaddingException invalid){
+                    if(i+1==grants.size())throw invalid;
+                    continue;
+                }
+                authenticatedIndex=i;
+                break;
+            }
+        }
         return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(clear)).toString();
     }
     public void close(){

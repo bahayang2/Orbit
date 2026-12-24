@@ -22,7 +22,8 @@ public final class Discovery {
     }
     private volatile boolean closed;
     private volatile DatagramSocket listener;
-    public void start(String key){
+    public void start(String key){start(()->java.util.Collections.singleton(key));}
+    public void start(java.util.function.Supplier<java.util.Set<String>> keys){
         new Thread(()->{
             try(DatagramSocket socket=new DatagramSocket(Wire.PORT)){
                 listener=socket;
@@ -31,9 +32,13 @@ public final class Discovery {
                     socket.receive(p);
                     if(p.getLength()!=64||!p.getAddress().isSiteLocalAddress())continue;
                     byte[] nonce=Arrays.copyOf(p.getData(),32);
-                    if(!MessageDigest.isEqual(query(key,nonce),Arrays.copyOf(p.getData(),64)))continue;
-                    p.setData(tag(key,"OrbitHere1",nonce));
-                    socket.send(p);
+                    byte[] request=Arrays.copyOf(p.getData(),64);
+                    for(String key:keys.get()){
+                        if(!MessageDigest.isEqual(query(key,nonce),request))continue;
+                        p.setData(tag(key,"OrbitHere1",nonce));
+                        socket.send(p);
+                        break;
+                    }
                 }
             }catch(IOException|GeneralSecurityException|SecurityException e){
                 if(!closed)android.util.Log.w("Orbit","LAN discovery unavailable");

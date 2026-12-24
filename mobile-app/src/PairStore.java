@@ -79,10 +79,15 @@ public final class PairStore {
             if(!tv)throw unavailable;
             android.util.Log.w("Orbit","TV Keystore unavailable; using private storage");
         }
+        File target=localFile(c);
+        if(target.exists()){
+            byte[] existing=Files.readAllBytes(target.toPath());
+            if(existing.length!=32)throw new IOException("Invalid local pairing key");
+            return LOCAL+encrypt(secret,new SecretKeySpec(existing,"AES"));
+        }
         byte[] raw=new byte[32];
         new SecureRandom().nextBytes(raw);
         String sealed=LOCAL+encrypt(secret,new SecretKeySpec(raw,"AES"));
-        File target=localFile(c);
         File temp=File.createTempFile(ALIAS+".",".tmp",target.getParentFile());
         try{
             try(FileOutputStream out=new FileOutputStream(temp)){
@@ -120,10 +125,15 @@ public final class PairStore {
         try{
             String sealed=seal(c,secret,host==null);
             if(!prefs(c).edit().putString("sealed",sealed).putString("host",host).commit())return false;
-            return secret.equals(load(c));
+            return secret.equals(readSealed(c));
         }catch(GeneralSecurityException|IOException|RuntimeException e){return false;}
     }
     public static String load(Context c){
+        String raw=readSealed(c);
+        if(raw==null||!raw.startsWith("["))return raw;
+        return phones(c).keySet().stream().findFirst().orElse(null);
+    }
+    private static String readSealed(Context c){
         try{
             String value=prefs(c).getString("sealed",null);
             if(value==null)return null;
@@ -131,6 +141,37 @@ public final class PairStore {
         }catch(GeneralSecurityException|IOException|RuntimeException e){
             throw new IllegalStateException("無法讀取配對，請重新開啟或重新配對。",e);
         }
+    }
+    // TV grants share the old encrypted slot. A single legacy token is upgraded on first edit.
+    public static Map<String,String> phones(Context c){
+        String saved=readSealed(c);
+        Map<String,String> phones=new LinkedHashMap<>();
+        if(saved==null)return phones;
+        if(saved.matches("[0-9a-f]{32}")){
+            phones.put(saved,"手機 1");
+            return phones;
+        }
+        try{
+            JSONTokener input=new JSONTokener(saved);
+            JSONArray list=new JSONArray(input);
+            if(input.nextClean()!=0)throw new JSONException("Trailing data");
+            for(int i=0;i<list.length();i++){
+                JSONObject phone=list.getJSONObject(i);
+                String key=phone.getString("key"),name=phone.getString("name");
+                if(!key.matches("[0-9a-f]{32}")||name.isEmpty()||!name.equals(Invite.cleanLabel(name,40))
+                        ||phones.put(key,name)!=null)throw new JSONException("Invalid phone");
+            }
+            return phones;
+        }catch(JSONException e){throw new IllegalStateException("無法讀取手機清單",e);}
+    }
+    public static boolean savePhones(Context c,Map<String,String> phones){
+        if(phones.isEmpty())return clear(c);
+        JSONArray list=new JSONArray();
+        try{
+            for(Map.Entry<String,String> phone:phones.entrySet())
+                list.put(new JSONObject().put("key",phone.getKey()).put("name",phone.getValue()));
+            return save(c,list.toString(),null);
+        }catch(JSONException e){return false;}
     }
     private static JSONArray entries(Context c){
         try{

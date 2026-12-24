@@ -87,8 +87,6 @@ final class Link {
                 if(retry!=null)retry.cancel(false);
                 wire=candidate;
                 host=address;
-                if(initial.equals("OFF")){disconnect(initial);return;}
-                failures=0;
                 activity();
                 state(initial);
                 if(resuming){
@@ -155,8 +153,9 @@ final class Link {
     }
     private static boolean validState(String status){return status.matches("READY [0-9a-f]{32}\\n[^\\n]+\\n[^\\n]+\\n[^\\n]+|BUSY|OFF|BLOCKED");}
     private void state(String status){
-        if(status.equals("OFF")||status.equals("REVOKED")){disconnect(status);return;}
+        if(status.equals("REVOKED")){disconnect(status);return;}
         if(!validState(status)){disconnect("DISCONNECTED");return;}
+        if(!status.equals("OFF"))failures=0;
         ready=status.startsWith("READY ")?status.substring(6,38):null;
         listener.state(host,status);
     }
@@ -191,7 +190,8 @@ final class Link {
         if(deadline!=null)deadline.cancel(false);
         boolean current=ready==null||ready.equals(target);
         request=target=id=null;
-        if(current&&("BLOCKED".equals(result)||"OFF".equals(result)))state(result);
+        if(current&&"OFF".equals(result))disconnect("OFF");
+        else if(current&&"BLOCKED".equals(result))state(result);
         if(wire!=null)activity();
         listener.result(result);
     }

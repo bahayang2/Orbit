@@ -30,6 +30,7 @@ public final class Home extends Activity {
     private Button scan,send,forget,picker;
     private final Button[] edits=new Button[Wire.Edit.values().length];
     private Button heldEdit;
+    private static final String EDITING="正在操作電視…",EDITED="電視已接收操作。";
     private final Runnable repeatEdit=new Runnable(){
         @Override public void run(){
             Button button=heldEdit;
@@ -44,23 +45,29 @@ public final class Home extends Activity {
         heldEdit.removeCallbacks(repeatEdit);
         heldEdit.setPressed(false);
         heldEdit=null;
+        if(!sending&&pending.isEmpty()&&EDITING.contentEquals(notice.getText()))notice.setText(EDITED);
+    }
+    private void releaseEdit(){
+        if(heldEdit==null)return;
+        stopRepeat();
+        if(!sending)refresh();
     }
     private boolean touchEdit(View v,MotionEvent event){
         int action=event.getActionMasked();
         if(action==MotionEvent.ACTION_DOWN){
-            if(heldEdit!=null){stopRepeat();return true;}
+            if(heldEdit!=null){releaseEdit();return true;}
             heldEdit=(Button)v;
             v.setPressed(true);
             v.postDelayed(repeatEdit,500);
             v.performClick();
         }else if(v==heldEdit&&(action!=MotionEvent.ACTION_MOVE||!VoiceSetup.stayedInside(v,event))){
-            stopRepeat();
+            releaseEdit();
         }
         return true;
     }
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
-        if(!focused)stopRepeat();
+        if(!focused)releaseEdit();
     }
     private final java.util.ArrayDeque<Wire.Edit> pending=new java.util.ArrayDeque<>();
     private Link link;
@@ -417,22 +424,23 @@ public final class Home extends Activity {
     }
     private void refresh(){
         boolean linked=secret!=null;
+        boolean ready=linked&&foreground&&!joining&&token!=null;
+        boolean canEdit=ready&&(!sending||!pending.isEmpty())&&pending.size()<12;
+        if(!canEdit)stopRepeat();
+        boolean idle=!joining&&!sending&&heldEdit==null;
         input.setVisibility(linked?View.VISIBLE:View.GONE);
         picker.setVisibility(pairs.isEmpty()?View.GONE:View.VISIBLE);
         String name=tvId==null?"電視":nameOf(tvId);
         label(picker,tvId==null?"選擇電視":"電視："+name+"　切換");
-        picker.setEnabled(!joining&&!sending&&!pairs.isEmpty());
+        picker.setEnabled(idle&&!pairs.isEmpty());
         label(forget,pairs.size()>1?"解除這台配對":"解除配對");
         forget.setVisibility(linked?View.VISIBLE:View.GONE);
-        forget.setEnabled(!sending&&!joining);
+        forget.setEnabled(idle);
         label(send,linked?"傳送至 "+name:"送到電視");
         label(scan,linked?"新增電視":"掃描 QR Code");
-        scan.setEnabled(!pairListUnavailable&&!joining&&!sending);
-        boolean ready=linked&&foreground&&!joining&&token!=null;
-        boolean editing=!pending.isEmpty();
-        for(Button button:edits)button.setEnabled(ready&&(!sending||editing)&&pending.size()<12);
-        if(heldEdit!=null&&!heldEdit.isEnabled())stopRepeat();
-        send.setEnabled(ready&&!sending&&bytes>0&&bytes<=LIMIT);
+        scan.setEnabled(idle&&!pairListUnavailable);
+        for(Button button:edits)button.setEnabled(canEdit);
+        send.setEnabled(ready&&idle&&bytes>0&&bytes<=LIMIT);
         count.setText((bytes>LIMIT?"超出上限  ":"")+bytes+" / "+LIMIT+" 位元組");
         count.setTextColor(bytes>LIMIT?ERROR:MUTED);
     }
@@ -534,7 +542,7 @@ public final class Home extends Activity {
         status.setText("正在驗證電視…");
         notice.setText("請保持電視配對畫面開啟。");
         refresh();
-        network(invite::exchange,value->finishJoin(invite,replaceId,value));
+        network(()->invite.exchange(android.os.Build.MODEL),value->finishJoin(invite,replaceId,value));
     }
     private boolean replacementCurrent(String id){
         PairStore.Pair expected=namedPair(id);
@@ -663,7 +671,7 @@ public final class Home extends Activity {
             switch(reply){
                 case "BLOCKED":label="私人欄位 · 請用電視鍵盤輸入";break;
                 case "BUSY":label="電視正在操作按鍵、選字或語音輸入";break;
-                case "OFF":label="電視鍵盤已關閉";break;
+                case "OFF":label="已連線，請在電視開啟輸入欄";break;
                 case "REVOKED":revokedTargets.add(tvId);label="電視已撤銷配對，請重新掃描";break;
                 case "CONNECTING":label="正在連線…";break;
                 case "DISCONNECTED":label="連線中斷，正在重新連線…";break;
@@ -731,7 +739,8 @@ public final class Home extends Activity {
         unsentEdits=0;
         String request=typing?"TEXT "+token+"\n"+draft.getText():edit.request(token);
         sending=true;
-        notice.setText(typing?"正在送出文字…":"正在操作電視…");
+        if(typing)notice.setText("正在送出文字…");
+        else if(!EDITING.contentEquals(notice.getText()))notice.setText(EDITING);
         refresh();
         link.send(token,request);
     }
@@ -746,10 +755,11 @@ public final class Home extends Activity {
                     if(!pending.isEmpty()){transmit();return;}
                 }
                 if(typing&&unchanged)draft.setText("");
-                notice.setText(!typing?"電視已接收操作。":"OK".equals(reply)?"電視已接收文字。":"已放入電視草稿，請在電視按「搜尋」。");
+                if(typing)notice.setText("OK".equals(reply)?"電視已接收文字。":"已放入電視草稿，請在電視按「搜尋」。");
+                else if(reply.equals("BOUNDARY")){notice.setText("已到文字邊界。");stopRepeat();}
+                else if(heldEdit==null)notice.setText(EDITED);
                 if(typing&&!unchanged&&bytes>0)notice.append("已保留編輯後的草稿。");
                 deliveryNotice=typing?notice.getText().toString():null;
-                if(reply.equals("BOUNDARY")){stopRepeat();notice.setText("已到文字邊界。");}
             }else{
                 discardPending();
                 if("BLOCKED".equals(reply))notice.setText("私人欄位不接受手機輸入。");

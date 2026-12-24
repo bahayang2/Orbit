@@ -241,6 +241,7 @@ public class OrbitIME extends InputMethodService {
     }
     @Override public void onCreate(){
         super.onCreate();
+        Remote.restore(this);
         style=getSharedPreferences("style",0);history=getSharedPreferences("counts",0);
         readStyle();zh=Customize.flag(style,"zh",true);
         try(InputStream in=getAssets().open("words.txt");InputStream en=getAssets().open("scowl-words.txt")){
