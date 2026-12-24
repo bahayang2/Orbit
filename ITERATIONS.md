@@ -1227,3 +1227,17 @@ SK1 由 40.7 覆蓋升級至 41.9，安裝後 APK 雜湊一致，初次安裝時
 - `mobile-app/build/OrbitPhone-46.4.apk`：`45f96131bda023cb8235c6e583dea16f49032e136e5d3f77c88182e6d280a07b`
 
 UGOOS SK1（Android 14）由 41.9（410）覆蓋更新，`pm install -r -S 2426086` 退出 0、Success。讀回 46.4（455），base.apk SHA-256 與電視 APK 一致，首次安裝時間 2026-12-20 02:45:34 和預設 Orbit 輸入法不變。裝置維持休眠，`mCurMethod=null`、`mInputShown=false`，未確認喚醒後綁定、試打、真人語音與 TalkBack。MAX1 唯讀 25.3，未更新；手機版未部署。
+
+## 第 251–350 項：基準 main a7898e3，46.4（455）
+
+基準 457/457，百詞 100/100、780 移動、360 確認。前階段後續已在 SK1 確認 46.4 鍵盤綁定、試打 w1 並清空。本階段不部署。
+
+### 46.5（456）：251 / 1,000
+
+251 `mixedReplyIdsCannotSplicePolishedText`、`mixedReplyIdsPreserveOriginal` 原將回覆 A「請」和 B「刪除」拼成「請刪除」取代「測試」。`VoiceApi.readPolish` 對主候選核對明示的回覆 ID，矛盾時只回填原文並提示；相同編號、中間缺省及獨立備選通過。未提供 ID 時無法辨識混流。離線五組 157/157、退出 0，63 秒，百詞 100/100、1,140 次操作。PowerShell 改用完整路徑後 MAX1 唯讀核實 25.3。
+
+### 46.6（457）：252 / 1,000
+
+252 `embeddedControlsCannotReachEditorFromEitherModel` 轉寫正文中的退格控制碼原未被拒絕。`VoiceApi.checkedText` 共用檢查拒絕內嵌退格、ESC、DEL、CSI，保留 Tab、換行、表情及原本的 NUL 清理。離線五組 158/158、退出 0，62 秒，百詞 100/100、780 移動、360 確認。MAX1 唯讀核實 25.3，未部署。
+
+依指示本回合停止於 252。第 253 項 `cancelledResponseStopsBeforeNextRead` 僅加入本機前測，取消後再次讀取未拋出 InterruptedIOException（VoiceApiTest.java:64，退出 1，20 秒）。已重現，未修正、不計數。

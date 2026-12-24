@@ -285,7 +285,7 @@ final class Board extends ViewGroup {
             String select=ime.zh&&!ime.symbols?(ime.canReselect()?"重選":"選字"):"@";
             String[] bottom={ime.symbols?"返回":"符號","語言",ime.zh&&!ime.symbols?"，":",","空白",
                     ime.zh&&!ime.symbols?"。":".",select,"送出"};
-            if(ime.voiceField()){
+            if(ime.voiceField()&&!RemoteVoiceKey.isSk1()){
                 bottom=Arrays.copyOf(bottom,8);bottom[6]="語音";bottom[7]="送出";
                 addRow(left,right,letterTop+4*step,step,bottom,1.15f,1.05f,.85f,2.2f,.85f,.95f,1.25f,1.25f);
             }else addRow(left,right,letterTop+4*step,step,bottom,1.15f,1.05f,.85f,3.1f,.85f,.95f,1.25f);
@@ -311,7 +311,7 @@ final class Board extends ViewGroup {
             addRow(left,mainEnd,top+step*4,step,new String[]{ime.symbols?"返回":"符號","語言",
                     ime.zh&&!ime.symbols?"，":",","←","空白","→",ime.zh&&!ime.symbols?(ime.canReselect()?"重選":"選字"):"@",
                     ime.zh&&!ime.symbols?"。":"."},1.18f,1.32f,.78f,.83f,3.58f,.83f,1,.75f);
-            appendPad(top+step*4,ime.voiceField()&&!RemoteVoiceKey.isMax1()
+            appendPad(top+step*4,ime.voiceField()&&!RemoteVoiceKey.isMax1()&&!RemoteVoiceKey.isSk1()
                     ?new String[]{"語音","送出"}:new String[]{"送出"});
         }
         if(row<0||row>=rows.size()){row=letterStart;col=0;}
@@ -480,6 +480,7 @@ final class Board extends ViewGroup {
                 String help=ime.hint;
                 if(help.isEmpty()){
                     if(ime.secure)help="密碼欄位  ·  已停用建議";
+                    else if(RemoteVoiceKey.isSk1()&&ime.voiceField())help="按麥克風鍵錄音，停頓 3 秒送出";
                     else if(RemoteVoiceKey.isMax1()&&ime.voiceField())help="按住遙控器麥克風鍵說話";
                     else help=ime.symbols?"符號與數字":ime.zh?"繁體中文  ·  大千注音":"English  ·  QWERTY";
                 }

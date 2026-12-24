@@ -104,6 +104,7 @@ final class VoiceApi {
     static String readPolish(InputStream in)throws IOException,JSONException {
         BufferedReader lines=new BufferedReader(new InputStreamReader(in,UTF_8.newDecoder()));
         StringBuilder text=new StringBuilder(),data=new StringBuilder();
+        String replyId=null;
         boolean first=true;
         for(String line;(line=lines.readLine())!=null;){
             if(first&&line.startsWith("\ufeff"))line=line.substring(1);
@@ -133,6 +134,11 @@ final class VoiceApi {
                     choice=item;
                 }
                 if(choice==null)continue;
+                if(!parsed.isNull("id")){
+                    String id=parsed.getString("id");
+                    if(replyId!=null&&!replyId.equals(id))throw new IOException("Mixed LLM replies");
+                    replyId=id;
+                }
                 if(!choice.isNull("message"))throw new IOException("Unexpected full message in LLM stream");
                 JSONObject delta=choice.optJSONObject("delta");
                 if(delta==null&&(!choice.isNull("delta")||choice.isNull("finish_reason")))
@@ -169,6 +175,11 @@ final class VoiceApi {
         if(!(value instanceof String)||((String)value).length()>LIMIT)throw new IOException("Invalid model text");
         String text=(String)value;
         if(!Wire.validText(text))throw new IOException("Invalid Unicode in model text");
+        for(int i=0;i<text.length();i++){
+            char c=text.charAt(i);
+            if(Character.isISOControl(c)&&c!=0&&c!='\t'&&c!='\r'&&c!='\n')
+                throw new IOException("Unexpected control in model text");
+        }
         text=text.replace("\0","").trim();
         return hasContent(text)?text:"";
     }

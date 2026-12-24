@@ -54,6 +54,8 @@ public class SpeechInput {
     private final Handler main=new Handler(Looper.getMainLooper());
     private Session current;
     private volatile boolean searchField;
+    private boolean micToggle;
+    public void setMicToggle(boolean enabled){micToggle=enabled;}
 
     public SpeechInput(Context context){this(context,WORKER,NETWORK);}
     SpeechInput(Context context,Executor worker){this(context,worker,worker);}
@@ -147,24 +149,43 @@ public class SpeechInput {
     }
     /** 20 ms frames, independent of how the audio driver splits reads. */
     static final class Level {
-        private static final int FRAME=VoiceApi.RATE/50;
+        private static final int FRAME_MS=20,FRAME=VoiceApi.RATE*FRAME_MS/1000;
         private int count,sum;
         private long squares;
         private double floor=Double.NaN;
         private int voiced,gap;
+        private final boolean filterPause;
+        private int speechDb,resuming,longestGap;
         private boolean detected;
         int peak,db=-96,loudest=-96;
+        Level(){this(false);}
+        Level(boolean filterPause){this.filterPause=filterPause;}
         boolean audible(){return detected;}
-        boolean pauseReached(){return detected&&gap>=60;}
+        boolean pauseReached(int millis){return detected&&resuming==0&&gap*FRAME_MS>=millis;}
         private void observe(){
             loudest=Math.max(loudest,db);
             if(Double.isNaN(floor))floor=db;
             // Track quieter frames quickly, louder ones slowly. Allow speech
             // starting at key-down even if there was no quiet lead-in.
             floor+=(db-floor)*(db<floor?0.4:0.01);
+            if(filterPause&&detected){
+                // A quieter steady background can still exceed the initial -36 dB threshold.
+                int threshold=Math.max(-36,Math.min(-30,speechDb-14));
+                boolean candidate=db>=-54&&(db>=threshold||db>=floor+7);
+                resuming=candidate?resuming+1:0;
+                // Hold submission during a possible new syllable, but ignore isolated clicks.
+                if(candidate&&(gap==0||resuming>=3)){
+                    gap=0;
+                    speechDb=Math.max(speechDb,Math.min(db,speechDb+1));
+                }else{
+                    gap++;
+                    if(!candidate)longestGap=Math.max(longestGap,gap);
+                }
+                return;
+            }
             if(db>=-54&&(db>=-36||db>=floor+7)){
                 gap=0;
-                if(++voiced>=6)detected=true;
+                if(++voiced==6){detected=true;speechDb=db;}
             }else if(++gap>3)voiced=0;
         }
         void add(byte[] buffer,int n){
@@ -196,6 +217,7 @@ public class SpeechInput {
         final boolean local;
         final BooleanSupplier valid;
         final boolean single;
+        final boolean toggle;
         final boolean polish=Mode.read(context).polish(searchField);
         volatile boolean stopped,cancelled;
         volatile long releasedAt=Long.MAX_VALUE;
@@ -217,7 +239,8 @@ public class SpeechInput {
         Session(RemoteInput remote,Consumer<String> status,BiConsumer<String,String> result,boolean local,BooleanSupplier valid){
             this.valid=valid;
             this.remote=remote;this.status=status;this.result=result;this.local=local;
-            single=remote!=null&&remote.singleTrigger();
+            toggle=remote!=null&&micToggle;
+            single=toggle||remote!=null&&remote.singleTrigger();
         }
         void message(String text,boolean whileRecording){main.post(()->{
             if(current==this&&(!whileRecording||!stopped))status.accept(text);
@@ -337,6 +360,7 @@ public class SpeechInput {
         Pcm record(int seconds)throws IOException {
             AudioDeviceInfo input=selectInput();
             if(stopped||cancelled){
+                if(toggle&&!cancelled)throw new RemoteMicError("音源就緒前已停止，未錄音。請等錄音提示再說話。");
                 if(remote!=null&&!cancelled)throw new RemoteMicError("音源就緒前已放開，未錄音。請按住再試。");
                 return null;
             }
@@ -357,13 +381,13 @@ public class SpeechInput {
                 main.post(()->{if(current==this&&!stopped)arm((seconds+3)*1000L,"錄音逾時，已取消。");});
                 boolean waitingForRoute=input!=null||bridge;
                 String bridgeAddress=null;
-                String recording=single?(local?"本機測音，停頓結束，不上傳":"錄音中，停頓 1.2 秒自動送出，OK 提早送出"):local?"本機測音中，放開結束":remote==null?"正在錄音… 放開後轉寫":
+                String recording=toggle?"錄音中，停頓 3 秒自動送出，OK 立即送出，返回取消":single?(local?"本機測音，停頓結束，不上傳":"錄音中，停頓 1.2 秒自動送出，OK 提早送出"):local?"本機測音中，放開結束":remote==null?"正在錄音… 放開後轉寫":
                         input==null?"系統麥克風錄音中，放開後辨識":REMOTE_RECORDING;
                 if(!waitingForRoute)message(recording,true);
                 long start=SystemClock.elapsedRealtime(),deadline=start+seconds*1000L,next=start+150;
                 long ready=start,emptySince=-1;
                 byte[] buffer=new byte[2048];
-                Level level=new Level();
+                Level level=new Level(toggle);
                 AudioDeviceInfo captured=null;
                 boolean hasSamples=false;
                 int received=0,nextMuteCheck=0;
@@ -433,14 +457,14 @@ public class SpeechInput {
                         report=reading(recorder,captured,level,now-start,false,false);
                         message(report,true);next=now+200;
                     }else if(now>=next){
-                        String tip=single?"停頓 1.2 秒自動送出 · OK 提早送出":now-start>1000&&!level.audible()?"靠近麥克風說話":"放開辨識";
+                        String tip=toggle?"停頓 3 秒送出 · OK 立即送出 · 返回取消":single?"停頓 1.2 秒自動送出 · OK 提早送出":now-start>1000&&!level.audible()?"靠近麥克風說話":"放開辨識";
                         message(level.label(now-start,source(actual))+" · "+tip,true);
                         next=now+200;
                     }
                     if(n==0){SystemClock.sleep(10);continue;}
                     received+=n;
                     if(!local)out.append(buffer,n);
-                    if(single&&level.pauseReached()&&!stopped){
+                    if(single&&level.pauseReached(toggle?3000:1200)&&!stopped){
                         releasedAt=now;
                         stopped=true;
                         main.post(()->{if(current==this)arm(3000,"結束錄音逾時，已取消。");});
@@ -460,7 +484,8 @@ public class SpeechInput {
                 boolean muted=Build.VERSION.SDK_INT>=29&&config!=null&&config.isClientSilenced();
                 if(remote!=null){
                     android.util.Log.i("Orbit","remote.capture device="+(captured==null?"unknown":captured.getId())+" samples="+out.size()/2+
-                        " peak="+level.peak+" silenced="+(config==null?"unknown":Boolean.toString(muted)));
+                        " peak="+level.peak+" silenced="+(config==null?"unknown":Boolean.toString(muted))+
+                        (toggle?" longestPauseMs="+level.longestGap*Level.FRAME_MS:""));
                 }
                 rejectMuted(muted);
                 return level.audible()?out:null;

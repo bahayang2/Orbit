@@ -18,6 +18,7 @@ public class OrbitIME extends InputMethodService {
     private final SpeechInput speech=new SpeechInput(this);
     RemoteVoiceKey remoteMic;
     private KeyEvent voiceDown;
+    private long voiceSearchAt;
     private boolean singleVoice;
     // Only the active result callback should retain the original editor and selected text.
     private WeakReference<BooleanSupplier> voiceTarget=new WeakReference<>(null);
@@ -305,7 +306,24 @@ public class OrbitIME extends InputMethodService {
         voiceKey=-1;voiceDown=null;
     }
     void remoteVoiceDown(int key,KeyEvent event){
-        if(board==null||!isInputViewShown()||!voiceField()||confirming||speech.active())return;
+        if(board==null||!isInputViewShown()||!voiceField()||confirming)return;
+        if(speech.active()){
+            if(!RemoteVoiceKey.isSk1())return;
+            // A search can start capture before Android delivers a separate voice key.
+            if(voiceKey==Sk1Voice.SEARCH&&key==KeyEvent.KEYCODE_VOICE_ASSIST&&event!=null
+                    &&event.getRepeatCount()==0&&event.getDownTime()>voiceSearchAt){
+                finishVoice();
+                return;
+            }
+            if(key!=voiceKey)return;
+            // System search has no key-up; direct key events must be a fresh press.
+            if(voiceDown==null){
+                if(event==null)finishVoice();
+            }else if(event!=null&&event.getRepeatCount()==0&&event.getDeviceId()==voiceDown.getDeviceId()
+                    &&event.getDownTime()>voiceDown.getDownTime()
+                    &&(key!=KeyEvent.KEYCODE_UNKNOWN||event.getScanCode()==voiceDown.getScanCode()))finishVoice();
+            return;
+        }
         stopMove();
         beginVoice(key,event,true);
     }
@@ -314,6 +332,7 @@ public class OrbitIME extends InputMethodService {
         if(voiceDown!=null&&event!=null&&(event.getDeviceId()!=voiceDown.getDeviceId()
                 ||event.getDownTime()<voiceDown.getDownTime()
                 ||(key==KeyEvent.KEYCODE_UNKNOWN&&event.getScanCode()!=voiceDown.getScanCode())))return false;
+        if(RemoteVoiceKey.isSk1()&&speech.active()&&(event==null||!event.isCanceled()))return true;
         voiceKey=-1;voiceDown=null;
         if(event!=null&&event.isCanceled())cancelVoice();else if(!singleVoice)finishVoice();
         return true;
@@ -357,6 +376,7 @@ public class OrbitIME extends InputMethodService {
         return current!=INCONSISTENT_SELECTION&&(position<0||position==current);
     }
     private void beginVoice(int key,KeyEvent event,boolean physical){
+        if(RemoteVoiceKey.isSk1()&&!physical)return;
         if(!isInputViewShown()||!voiceField()||speech.active())return;
         board.resetVoiceInteraction();
         if(!code.isEmpty()){voiceStatus("請先選字或取消注音，再使用語音。");return;}
@@ -370,9 +390,11 @@ public class OrbitIME extends InputMethodService {
         consumePendingBack();
         if(choices.length>0){board.leaveCandidates();clearCandidates();refresh();}
         voiceKey=key;voiceDown=event==null?null:new KeyEvent(event);
+        if(key==Sk1Voice.SEARCH)voiceSearchAt=android.os.SystemClock.uptimeMillis();
         speech.setSearchField(editor!=null&&(editor.imeOptions&EditorInfo.IME_MASK_ACTION)==EditorInfo.IME_ACTION_SEARCH);
         SpeechInput.RemoteInput mic=physical?RemoteMicrophone.forKey(this,key,event,new RemoteSources(this)):null;
         singleVoice=mic!=null&&mic.singleTrigger();
+        speech.setMicToggle(RemoteVoiceKey.isSk1());
         BooleanSupplier valid=()->isInputViewShown()&&voiceField()&&editor==getCurrentInputEditorInfo()
                 &&target==getCurrentInputConnection()&&code.isEmpty()&&sameVoicePosition(target,selected,position)
                 &&(left==-2||left==voiceNeighbor(target,true))&&(right==-2||right==voiceNeighbor(target,false));

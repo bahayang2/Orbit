@@ -27,6 +27,7 @@ final class RemoteVoiceKey extends BroadcastReceiver {
     }
 
     static boolean isMax1(){return "DBBOX5C".equals(Build.MODEL);}
+    static boolean isSk1(){return "SK1".equalsIgnoreCase(Build.MODEL);}
 
     static Set<String> bindings(SharedPreferences prefs){
         try{return prefs.getStringSet(CUSTOM,Collections.emptySet());}

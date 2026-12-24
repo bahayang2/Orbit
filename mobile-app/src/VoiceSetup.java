@@ -40,7 +40,7 @@ public class VoiceSetup extends Activity {
         root.setPadding(inset,inset,inset,inset);page.addView(root);setContentView(page);
         TextView title=new TextView(this);title.setTextSize(24);title.setText("OpenTypeless 語音輸入設定");root.addView(title);
         current=line(root,"");
-        line(root,SpeechInput.PRIVACY);
+        line(root,keyboardPrivacy());
         button(root,modeTitle(),v->selectMode((Button)v));
         line(root,"自動：搜尋欄只辨識，其他欄位和手機草稿加上潤稿。");
         sourceControls(root);
@@ -57,6 +57,7 @@ public class VoiceSetup extends Activity {
         message=line(root,"");message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         refreshCurrent();
     }
+    protected String keyboardPrivacy(){return SpeechInput.PRIVACY;}
     protected boolean remoteKeys(){return false;}
     protected void sourceControls(LinearLayout root){}
     protected boolean microphone(KeyEvent event){return false;}
