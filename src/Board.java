@@ -4,7 +4,10 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.*;
 import android.view.*;
+import java.io.IOException;
 import java.util.*;
+import tw.local.orbitphone.PhraseStore;
+import tw.local.orbitphone.PhraseStore.Item;
 import tw.local.orbitphone.Wire;
 
 final class Board extends ViewGroup {
@@ -38,8 +41,68 @@ final class Board extends ViewGroup {
     private float headerHeight, candidateHeight;
     private boolean phone, fourRows, focusVisible=true;
     boolean phoneLayout(){return phone;}
+    private static final int SHORTCUT_LIMIT=4;
+    private final ArrayList<Item> shortcuts=new ArrayList<>();
+    private String[] shortcutLabels;
+    private boolean shortcutRow;
+    String lastPhraseId;
+    void reloadShortcuts(){
+        if(shortcutRow){
+            if(row==0){ime.beginDirectInput();leaveCandidates();}
+            cancelCandidateTouch();
+            clearAccessibilityTargets();
+        }
+        shortcuts.clear();
+        shortcutLabels=null;
+        if(phone||!ime.shortcutsEnabled())return;
+        try{
+            PhraseStore store=PhraseStore.load(ime);
+            ArrayList<Item> recent=new ArrayList<>();
+            for(Item entry:store.items){
+                if(entry.pinned){
+                    if(shortcuts.size()<SHORTCUT_LIMIT)shortcuts.add(entry);
+                }else if(entry.recent>0)recent.add(entry);
+            }
+            recent.sort((a,b)->Long.compare(b.recent,a.recent));
+            if(!recent.isEmpty()&&shortcuts.size()==SHORTCUT_LIMIT)shortcuts.remove(SHORTCUT_LIMIT-1);
+            for(Item entry:recent){
+                if(shortcuts.size()==SHORTCUT_LIMIT)break;
+                shortcuts.add(entry);
+            }
+            if(shortcuts.isEmpty())return;
+            shortcutLabels=new String[shortcuts.size()+1];
+            for(int i=0;i<shortcuts.size();i++){
+                Item entry=shortcuts.get(i);
+                String pin=entry.pinned&&!entry.hidden&&!store.masked?"★  ":"";
+                shortcutLabels[i]=pin+PhraseStore.shortcut(entry,store.masked);
+            }
+            shortcutLabels[shortcuts.size()]="更多";
+        }catch(IOException damaged){
+            // The full menu reports the read failure; keep typing available.
+            shortcuts.clear();
+        }
+    }
+    private boolean showShortcuts(){
+        return !phone&&shortcutLabels!=null&&ime.phrases==null&&!ime.secure&&!ime.symbols&&!expanded
+                &&ime.choices.length==0&&ime.code.isEmpty()&&ime.english.isEmpty()&&ime.hint.isEmpty()
+                &&!voiceComplete&&!ime.voiceActive()&&ime.voiceField();
+    }
+    boolean manageShortcut(){
+        if(!shortcutRow||row!=0)return false;
+        openShortcut(true);
+        return true;
+    }
+    private void openShortcut(boolean manage){
+        Item selected=col<shortcuts.size()?shortcuts.get(col):null;
+        leaveCandidates();
+        if(showShortcuts()&&ime.shortcutsEnabled()){
+            ime.openPhrases(manage&&selected==null);
+            if(ime.phrases!=null&&selected!=null)ime.phrases.shortcut(selected,manage);
+        }
+        ime.refresh();
+    }
     private boolean voiceComplete;
-    private final Runnable hideComplete=()->{voiceComplete=false;invalidate();};
+    private final Runnable hideComplete=()->{voiceComplete=false;update();};
     void resetVoiceInteraction(){
         if(voiceTouch!=VoiceTouch.NONE||touchEditing)cancelTouch();
         if(!voiceComplete)return;
@@ -174,6 +237,7 @@ final class Board extends ViewGroup {
     void activate(){
         if(ime.phrasePanel()){ime.phrases.choose(ime.phrases.index);return;}
         if(expanded){ime.select(gridIndex);return;}
+        if(shortcutRow&&row==0){openShortcut(false);return;}
         if(!rows.isEmpty()&&(row==0||!ime.blocked(key())))ime.tap(key());
     }
     private boolean configPortrait(){return getResources().getConfiguration().orientation!=Configuration.ORIENTATION_LANDSCAPE;}
@@ -237,6 +301,13 @@ final class Board extends ViewGroup {
             displayedChoices=ime.choices;
         }
         detectLayout();
+        boolean show=showShortcuts();
+        if(shortcutRow!=show){
+            cancelCandidateTouch();
+            clearAccessibilityTargets();
+            if(shortcutRow)leaveCandidates();
+            shortcutRow=show;
+        }
         rows.clear();
         float w=getWidth(),h=getHeight();
         int size=OrbitIME.COUNT;
@@ -259,6 +330,8 @@ final class Board extends ViewGroup {
         left=w*(phone?.025f:.035f);right=w-left;
         String[][] lines=ime.symbols?SYMBOLS:ime.zh?ZHUYIN:(ime.shift||ime.caps)?UPPER:LOWER;
         boolean abc=!ime.zh&&!ime.symbols;
+        String select=!ime.zh||ime.symbols?"@":ime.canReselect()?"重選":
+                ime.choices.length==0&&ime.canUndo()?"復原":"選字";
         if(phone){
             step=h/(fourRows?10.48f:7.48f);
             float digitStep=fourRows?Math.min(step*.99f,Math.max(step*.89f,48*getResources().getDisplayMetrics().density)):step;
@@ -284,7 +357,6 @@ final class Board extends ViewGroup {
             for(int i=0;i<4;i++){
                 addRow(left,right,letterTop+i*step,step,lines[i],abc&&i==2?SHIFT_ROW:EVEN_ROW);
             }
-            String select=ime.zh&&!ime.symbols?(ime.canReselect()?"重選":"選字"):"@";
             String[] bottom={ime.symbols?"返回":"符號","語言",ime.zh&&!ime.symbols?"，":",","空白",
                     ime.zh&&!ime.symbols?"。":".",select,ime.editingPhrase()?"取消":"設定","送出"};
             if(ime.voiceField()&&!RemoteVoiceKey.isSk1()){
@@ -299,6 +371,11 @@ final class Board extends ViewGroup {
                 System.arraycopy(ime.choices,ime.pageSize*ime.page,a,1,n);
                 float[] weights=new float[n+2];Arrays.fill(weights,1f);weights[0]=weights[n+1]=.52f;
                 addRow(left+w*.188f,right,top-step*.99f,step*.94f,a,weights);
+            }else if(shortcutRow){
+                float[] weights=new float[shortcutLabels.length];
+                Arrays.fill(weights,1f);
+                weights[weights.length-1]=.52f;
+                addRow(left+w*.188f,right,top-step*.99f,step*.94f,shortcutLabels,weights);
             }else{
                 rows.add(new ArrayList<>());leaveCandidates();
             }
@@ -311,7 +388,7 @@ final class Board extends ViewGroup {
                 appendPad(y,DIGITS[i]);
             }
             addRow(left,mainEnd,top+step*4,step,new String[]{ime.symbols?"返回":"符號","語言",
-                    ime.zh&&!ime.symbols?"，":",","←","空白","→",ime.zh&&!ime.symbols?(ime.canReselect()?"重選":"選字"):"@",
+                    ime.zh&&!ime.symbols?"，":",","←","空白","→",select,
                     ime.zh&&!ime.symbols?"。":".",ime.editingPhrase()?"取消":"設定"},1.18f,1.32f,.78f,.83f,2.53f,.83f,1,.75f,1.05f);
             appendPad(top+step*4,ime.voiceField()&&!RemoteVoiceKey.isMax1()&&!RemoteVoiceKey.isSk1()
                     ?new String[]{"語音","送出"}:new String[]{"送出"});
@@ -337,8 +414,20 @@ final class Board extends ViewGroup {
             return;
         }
         if(expanded){gridMove(k);return;}
+        if(!shortcutRow&&showShortcuts())update();
         boolean horiz=k==21||k==22;
         int sign=(k==19||k==21)?-1:1;
+        if(shortcutRow){
+            if(row==0){
+                if(horiz)col=(col+shortcutLabels.length+sign)%shortcutLabels.length;
+                else leaveCandidates();
+                invalidate();return;
+            }
+            if(row==letterStart&&k==KeyEvent.KEYCODE_DPAD_UP){
+                savedRow=row;savedCol=col;row=col=0;anchor=-1;
+                invalidate();return;
+            }
+        }
         if(horiz){
             int n=rows.get(row).size();
             if(row==0&&ime.pages()==1)col=1+(col-1+n-2+sign)%(n-2);
@@ -463,9 +552,7 @@ final class Board extends ViewGroup {
         if(canvas!=null){
             text(canvas,fit(m.title(),size,w*.55f),getWidth()/2f,u*.54f,size,w*.55f,ink,true);
             text(canvas,(m.index+1)+" / "+count,right-w*.09f,u*.54f,size*.78f,w*.18f,mute,false);
-            String tip=m.notice;
-            if(tip.isEmpty())tip=count>4?"左右翻頁":m.page==PhraseMenu.Page.SETTINGS?"僅存於此裝置，請勿儲存密碼":
-                    m.page==PhraseMenu.Page.MANAGE?"選取字串即可編輯或刪除":"";
+            String tip=m.tip();
             text(canvas,tip,getWidth()/2f,u*5.52f,size*.76f,w*.62f,mute,false);
         }
         hitRow=-1;
@@ -500,13 +587,13 @@ final class Board extends ViewGroup {
     }
     private void menuTap(int id){
         if(id==4)ime.phrases.back();
-        else if(id>=5)ime.phrases.move(id==5?-4:4);
+        else if(id>=5)ime.phrases.move(id==5?-PhraseMenu.VISIBLE:PhraseMenu.VISIBLE);
         else ime.phrases.choose(menuStart()+id);
     }
     private String draftPreview(){
         String draft=ime.draft;
         String pending=phone&&!ime.code.isEmpty()?"〔"+ime.readingLabel()+"〕":"";
-        if(draft.isEmpty()&&pending.isEmpty())return ime.editingPhrase()?"新增常用字串 · 輸入後選「儲存」":"輸入完成後，選「"+ime.action()+"」送出";
+        if(draft.isEmpty()&&pending.isEmpty())return ime.editingPhrase()?ime.phrases.title()+" · 輸入後選「儲存」":"輸入完成後，選「"+ime.action()+"」送出";
         int start=Math.max(0,ime.cursor-28),end=Math.min(draft.length(),ime.cursor+12);
         if(Wire.splitsPair(draft,start))start--;
         if(Wire.splitsPair(draft,end))end++;
@@ -540,11 +627,19 @@ final class Board extends ViewGroup {
                 if(ime.editingPhrase()&&!ime.draft.isEmpty())preview=ime.phrases.title()+"  ·  "+preview;
                 text(c,preview,mid,step*.39f,step*.39f,mid*1.8f,accent,true);
             }
-            if(ime.choices.length==0){
+            if(shortcutRow){
+                float w=getWidth()*.18f;
+                String guide=row==0?(col==shortcuts.size()?"OK 開啟清單":"OK 輸入 · 長按管理"):
+                        row==letterStart?"↑ 常用字串":"首排 ↑ 常用字串";
+                String hint=row==0?"↓ 返回鍵盤":RemoteVoiceKey.isSk1()?"麥克風鍵錄音，OK 送出":
+                        RemoteVoiceKey.isMax1()?"按住遙控器麥克風鍵說話":"長按 OK  "+ime.holdLabel();
+                text(c,guide,left+w/2,head-step*.133f,step*.36f,w*.95f,accent,true);
+                text(c,hint,left+w/2,head+step*.237f,step*.30f,w*.96f,sub,false);
+            }else if(ime.choices.length==0){
                 String help=ime.hint;
                 if(help.isEmpty()){
                     if(ime.secure)help="密碼欄位  ·  已停用建議";
-                    else if(RemoteVoiceKey.isSk1()&&ime.voiceField())help="按麥克風鍵錄音，停頓 3 秒送出";
+                    else if(RemoteVoiceKey.isSk1()&&ime.voiceField())help="麥克風鍵錄音，OK 送出";
                     else if(RemoteVoiceKey.isMax1()&&ime.voiceField())help="按住遙控器麥克風鍵說話";
                     else help=ime.symbols?"符號與數字":ime.zh?"繁體中文  ·  大千注音":"English  ·  QWERTY";
                 }
@@ -572,11 +667,12 @@ final class Board extends ViewGroup {
             boolean action=r>0&&v.equals("送出");
             boolean digit=phone?(r>0&&r<letterStart):(r>0&&r<bottomRow&&key.box.left>=padStart);
             boolean quietDigit=phone&&digit;
-            boolean arrow=r==0&&(i==0||i==rows.get(r).size()-1);
+            boolean shortcut=r==0&&shortcutRow;
+            boolean arrow=r==0&&!shortcut&&(i==0||i==rows.get(r).size()-1);
             b.set(key.box);b.inset(gap*.85f,gap);
             boolean blocked=r>0&&ime.blocked(v);
             float x=b.centerX(),y=b.centerY(),rad=step*(action?.44f:.155f);
-            int fg=sel?0xffffffff:action?color(0xff08357b,0xffd9eaff):r==0&&i==1?accent:quietDigit?mute:ink;
+            int fg=sel?0xffffffff:action?color(0xff08357b,0xffd9eaff):r==0&&(shortcut?i==shortcuts.size():i==1)?accent:quietDigit?mute:ink;
             if(blocked){
                 fg=color(0xff8997a8,0xff798594);
                 box(c,b,color(0xffe0e7f0,0xff202735),rad);
@@ -591,6 +687,8 @@ final class Board extends ViewGroup {
                 shadow.set(b);shadow.offset(0,step*.032f);
                 box(c,shadow,color(0xffbac6d6,0xff0e1319),rad);
                 box(c,b,action?color(0xffb6d4ff,0xff31568c):quietDigit?color(0xffe1ecff,0xff2e4058):digit?color(0xffd5e6ff,0xff304562):fn?color(0xffd5e1f2,0xff37455b):color(0xffffffff,0xff293342),rad);
+            }else if(shortcut){
+                box(c,b,color(0xffffffff,0xff293342),rad);
             }else if(i==1){
                 box(c,b,color(0xffcce2ff,0xff243f62),step*.18f);
             }else if(phone&&!arrow){
@@ -604,7 +702,9 @@ final class Board extends ViewGroup {
             if(!sel&&!blocked&&ime.dynamic&&r>0&&!ime.code.isEmpty()&&v.length()==1&&(Words.phoneme(v.charAt(0))||Words.tone(v.charAt(0))))fg=ime.contrast?ink:accent;
             float max=b.width()*.9f;
             if(r==0&&ime.pages()==1&&arrow)continue;
-            if(r==0&&!arrow){
+            if(shortcut){
+                text(c,fit(v,step*.39f,max),x,y,step*.39f,max,fg,true);
+            }else if(r==0&&!arrow){
                 text(c,v,x,y,step*(phone?.48f:.49f),max,fg,true);
             }else if(v.equals("語言")){
                 if(phone)text(c,ime.zh?"ABC":"注音",x,y,step*.36f,max,fg,true);
@@ -625,7 +725,7 @@ final class Board extends ViewGroup {
                 text(c,s,x+(s.equals("搜尋")&&!phone?max*.145f:0),y,step*(phone?.40f:.375f),max*(phone?.88f:.68f),fg,true);
             }else{
                 float size=phone?(fn?.44f:quietDigit?.49f:.50f):(fn?.435f:.61f);
-                text(c,v,x,y,step*size,max,fg,sel||(digit&&!phone));
+                text(c,v.equals("設定")?"常用":v,x,y,step*size,max,fg,sel||(digit&&!phone));
             }
         }
         if(phone&&!ime.secure&&pressedRow>=letterStart&&pressedRow<bottomRow&&pressedCol<rows.get(pressedRow).size()){
@@ -687,6 +787,7 @@ final class Board extends ViewGroup {
     private String accessibleDraft;
     private String accessibleVoice;
     void voiceChanged(){
+        if(shortcutRow){update();return;}
         if(accessibleVoice!=null&&!accessibleVoice.equals(ime.voiceLabel()))requestLayout();
         invalidate();
     }
@@ -741,10 +842,11 @@ final class Board extends ViewGroup {
                 int line=j,index=k;
                 Key key=rows.get(j).get(k);String name=key.value;
                 if(j>0&&ime.blocked(name))continue;
-                if(j==0&&(k==0||k==rows.get(j).size()-1)){
+                if(j==0&&!shortcutRow&&(k==0||k==rows.get(j).size()-1)){
                     if(ime.pages()==1)continue;
                     name=k==0?"上一頁":"下一頁";
                 }else if(j>0)switch(name){
+                    case "設定":name="常用";break;
                     case "⌫":name="退格";break;
                     case "←":name="游標左移";break;
                     case "→":name="游標右移";break;
@@ -806,7 +908,11 @@ final class Board extends ViewGroup {
             if(action==MotionEvent.ACTION_DOWN){ime.beginDirectInput();menuDown=hitRow;}
             else if(hitRow!=menuDown)menuDown=-1;
             else if(action==MotionEvent.ACTION_UP&&menuDown>=0){
-                int id=menuDown;menuDown=-1;menuTap(id);
+                int id=menuDown;menuDown=-1;
+                int n=menuStart()+id;
+                if(id<PhraseMenu.VISIBLE&&ime.phrases.canManage(n)&&e.getEventTime()-e.getDownTime()>=430)
+                    ime.phrases.manage(n);
+                else menuTap(id);
             }
             invalidate();return true;
         }
@@ -833,12 +939,12 @@ final class Board extends ViewGroup {
             if(locate(x,y)){
                 String v=rows.get(hitRow).get(hitCol).value;
                 if(hitRow>0&&ime.blocked(v))return true;
-                if(hitRow==0&&ime.pages()==1&&(hitCol==0||hitCol==rows.get(0).size()-1))return true;
+                if(hitRow==0&&!shortcutRow&&ime.pages()==1&&(hitCol==0||hitCol==rows.get(0).size()-1))return true;
                 ime.beginDirectInput();
                 pressedRow=hitRow;pressedCol=hitCol;
                 // Finish the local edit before accepting a phone command at the new cursor.
-                touchEditing(hitRow>0&&(v.equals("⌫")||v.equals("送出")||v.equals("←")||v.equals("→")));
-                candidatePress=hitRow==0||v.equals("空白")||v.equals("選字")||v.equals("重選");
+                touchEditing(hitRow>0&&(v.equals("⌫")||v.equals("送出")||v.equals("←")||v.equals("→")||v.equals("復原")));
+                candidatePress=hitRow==0||v.equals("空白")||v.equals("選字")||v.equals("重選")||v.equals("復原");
                 swiping=phone&&hitRow==0&&ime.pages()>1;startX=x;startY=y;
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                 if(hitRow>0&&v.equals("語音")){
@@ -853,7 +959,12 @@ final class Board extends ViewGroup {
             if(action==MotionEvent.ACTION_UP){
                 int pr=pressedRow,pc=pressedCol;pressedRow=pressedCol=-1;
                 if(swiping&&Math.abs(x-startX)>step){focusVisible=false;ime.flip(x<startX?1:-1);}
-                else if(pr>=0&&(voiceTouch!=VoiceTouch.ORIGINAL||ime.polishing()))tapKey(pr,pc);
+                else if(pr==0&&shortcutRow&&e.getEventTime()-e.getDownTime()>=430){
+                    if(row!=0){savedRow=row;savedCol=col;}
+                    row=0;col=pc;openShortcut(true);
+                }else if(pr>0&&rows.get(pr).get(pc).value.equals("設定")&&e.getEventTime()-e.getDownTime()>=430){
+                    ime.openPhrases(true);ime.refresh();
+                }else if(pr>=0&&(voiceTouch!=VoiceTouch.ORIGINAL||ime.polishing()))tapKey(pr,pc);
                 voiceTouch=VoiceTouch.NONE;
                 touchEditing(false);
                 swiping=false;

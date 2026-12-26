@@ -10,9 +10,15 @@ if [[ ! -f "$jar" || ! -x "$tools/aapt" ]]; then
     echo 'Set ANDROID_HOME to an SDK containing Android 30 and Build Tools 36.0.0.' >&2
     exit 1
 fi
-mkdir -p "$out"
-tmp=$(mktemp -d "$out/work.XXXXXXXX")
+tmp="$out/work"
+rm -rf -- "$tmp"
+mkdir -p "$tmp"
 trap 'rm -rf -- "$tmp"' EXIT
+for file in "$out"/OrbitPhone-[0-9]*.apk{,.idsig}; do
+    if [[ ${file##*/} =~ ^OrbitPhone-[0-9][0-9A-Za-z._+-]*\.apk(\.idsig)?$ ]]; then
+        rm -f -- "$file"
+    fi
+done
 qr="$root/libs/core-3.5.4.jar"
 javac -encoding UTF-8 --release 8 -classpath "$jar:$qr" -d "$tmp" "$root"/src/*.java
 java -cp "$tools/lib/d8.jar" com.android.tools.r8.D8 --min-api 26 --lib "$jar" \

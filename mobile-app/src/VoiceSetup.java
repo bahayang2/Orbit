@@ -14,12 +14,14 @@ import android.view.inputmethod.EditorInfo;
 import android.widget.*;
 import java.io.InputStream;
 
-/** Import through Android's document picker; credentials stay in this app's Keystore. */
+/** Import through Android's document picker; credentials are encrypted by PairStore. */
 public class VoiceSetup extends Activity {
     private static final int DOCUMENT=1, MIC_REQUEST=2;
     private TextView current,summary,message;
     private EditText sttKey,llmKey;
-    private Button save;
+    private Button save,vocabulary;
+    private static final String WORD_PRIVACY="自訂詞彙僅傳給 OpenAI：使用官方 gpt-transcribe 時傳給辨識服務，啟用官方潤稿時也傳給潤稿服務。其他端點不傳詞表。";
+    private VoiceProfile.Service active;
     private String pending;
     private final SpeechInput test=new SpeechInput(this);
     private AlertDialog diagnostic,onlineConsent;
@@ -40,9 +42,12 @@ public class VoiceSetup extends Activity {
         root.setPadding(inset,inset,inset,inset);page.addView(root);setContentView(page);
         TextView title=new TextView(this);title.setTextSize(24);title.setText("OpenTypeless 語音輸入設定");root.addView(title);
         current=line(root,"");
+        button(root,"切換模型服務",v->selectService());
         line(root,keyboardPrivacy());
         button(root,modeTitle(),v->selectMode((Button)v));
-        line(root,"自動：搜尋欄只辨識，其他欄位加上潤稿。");
+        line(root,"自動（預設）：搜尋欄只辨識，其他欄位加上潤稿。");
+        vocabulary=button(root,"自訂詞彙",v->editVocabulary());
+        line(root,WORD_PRIVACY);
         sourceControls(root);
         button(root,remoteKeys()?"麥克風診斷 · 遙控器相容性測試":"麥克風診斷 · 僅限本機",v->diagnose(false));
         button(root,"測試辨識…",v->confirmOnline());
@@ -139,7 +144,7 @@ public class VoiceSetup extends Activity {
         if(onlineConsent!=null&&onlineConsent.isShowing())return;
         onlineConsent=new AlertDialog.Builder(this)
             .setTitle("連線測試辨識？")
-            .setMessage(SpeechInput.PRIVACY+"\n測試結果只顯示在此，不會填入輸入框。")
+            .setMessage(SpeechInput.PRIVACY+"\n"+WORD_PRIVACY+"\n測試結果只顯示在此，不會填入輸入框。")
             .setNegativeButton("取消",null).setPositiveButton("繼續",(d,i)->{
                 if(d==onlineConsent&&onlineConsent.isShowing())diagnose(true);
             }).show();
@@ -240,17 +245,92 @@ public class VoiceSetup extends Activity {
     private void selectMode(Button button){
         if(modeDialog!=null&&modeDialog.isShowing())return;
         SpeechInput.Mode[] modes=SpeechInput.Mode.values();
-        String[] options={"自動 · 依輸入欄位決定","快速辨識 · 直接使用原文","智慧潤稿 · 一律加上 AI 潤稿"};
+        String[] options={"自動（預設）· 依輸入欄位決定","原文辨識 · 不潤稿","智慧潤稿 · 搜尋欄也傳送文字潤稿","搜尋辨識 · 本機去除句讀，不潤稿"};
         modeDialog=new AlertDialog.Builder(this).setTitle("語音模式")
             .setSingleChoiceItems(options,SpeechInput.Mode.read(this).ordinal(),(dialog,i)->{
                 if(dialog!=modeDialog||!modeDialog.isShowing())return;
                 modes[i].save(this);button.setText(modeTitle());dialog.dismiss();
             }).setNegativeButton("取消",null).show();
     }
+    private void refreshVocabulary(){
+        try{
+            VoiceApi.Vocabulary words=VoiceApi.Vocabulary.load(this);
+            vocabulary.setText("自訂詞彙："+(words.size()==0?"未設定":words.size()+" 個"));
+        }catch(Exception unavailable){vocabulary.setText("自訂詞彙：無法讀取，暫不傳送");}
+    }
+    private void editVocabulary(){
+        if(modeDialog!=null&&modeDialog.isShowing())return;
+        EditText field=new EditText(this);
+        field.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        field.setMaxLines(3);field.setSaveEnabled(false);
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        field.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        field.setHint("例如：星環注音、Orbit TV");
+        try{field.setText(VoiceApi.Vocabulary.load(this).text());}
+        catch(Exception unavailable){
+            modeDialog=new AlertDialog.Builder(this).setTitle("無法讀取自訂詞彙")
+                .setMessage("暫不傳送詞彙。請解鎖裝置後重試，或清除已儲存的詞彙。")
+                .setNegativeButton("取消",null).setPositiveButton("清除詞彙",(d,i)->{
+                    if(d==modeDialog&&modeDialog.isShowing())saveVocabulary("",null);
+                }).show();
+            return;
+        }
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("自訂詞彙（選填）")
+            .setMessage(WORD_PRIVACY+"\n本機加密儲存，各組設定共用。請勿輸入敏感資料。\n用逗號、頓號或換行分隔，最多 20 個，每個 32 字。留空儲存即可清除。")
+            .setView(field).setNegativeButton("取消",null).setPositiveButton("儲存",null).create();
+        modeDialog=dialog;
+        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(dialog==modeDialog&&dialog.isShowing()&&saveVocabulary(field.getText().toString(),field))dialog.dismiss();
+        });
+    }
+    private boolean saveVocabulary(String text,EditText field){
+        try{
+            VoiceApi.Vocabulary.parse(text).save(this);
+            refreshVocabulary();
+            return true;
+        }catch(IllegalArgumentException invalid){
+            if(field!=null)field.setError("最多 20 個詞，每個 32 字。請移除控制字元及 < >。");
+        }catch(Exception unavailable){
+            if(field!=null)field.setError("無法安全儲存，請稍後再試。");
+            else vocabulary.setText("自訂詞彙：清除失敗，請重試");
+        }
+        return false;
+    }
+    private void selectService(){
+        if(modeDialog!=null&&modeDialog.isShowing())return;
+        VoiceProfile.Service[] services=VoiceProfile.Service.values();
+        String[] options=new String[services.length];
+        for(int i=0;i<services.length;i++){
+            VoiceProfile.Service service=services[i];
+            options[i]=service.label+(service==active?" · 現用":VoiceProfile.saved(this,service)?"":" · 匯入…");
+        }
+        modeDialog=new AlertDialog.Builder(this).setTitle("模型服務")
+            .setItems(options,(dialog,i)->{
+                if(dialog!=modeDialog||!modeDialog.isShowing())return;
+                VoiceProfile.Service service=services[i];
+                if(service==active)return;
+                if(!VoiceProfile.saved(this,service)){pick();return;}
+                try{
+                    VoiceProfile.select(this,service);
+                    clearImport();
+                    refreshCurrent();
+                    message.setText("已切換模型服務，下次錄音生效。");
+                }catch(Exception failure){current.setText("切換失敗，現用設定未變更。\n"+VoiceProfile.readError(failure));}
+            }).setNegativeButton("取消",null).show();
+    }
+    private static String describe(VoiceProfile profile){
+        return "辨識："+profile.sttModel+"（"+host(profile.stt)+"）\n潤稿："+profile.llmModel+"（"+host(profile.llm)+"）";
+    }
     private void refreshCurrent(){
+        active=null;
+        refreshVocabulary();
         try{
             VoiceProfile.Access access=VoiceProfile.load(this);
-            current.setText(access==null?"尚未匯入語音設定。":"現用："+access.profile.sttModel+" → "+access.profile.llmModel);
+            if(access==null){current.setText("尚未匯入語音設定。");return;}
+            active=access.profile.service();
+            current.setText("現用："+active.label+"\n"+describe(access.profile));
         }catch(Exception unreadable){current.setText(VoiceProfile.readError(unreadable));}
     }
     private TextView line(LinearLayout root,String text){
@@ -272,10 +352,13 @@ public class VoiceSetup extends Activity {
         }catch(ActivityNotFoundException ignored){}
         message.setText("此裝置沒有可選取檔案的程式。請安裝支援開啟文件的檔案管理員，或使用手機代為輸入。");
     }
+    private void clearImport(){
+        pending=null;save.setEnabled(false);summary.setText("");sttKey.setText("");llmKey.setText("");
+    }
     @Override protected void onActivityResult(int request,int code,Intent data){
         super.onActivityResult(request,code,data);
         if(request!=DOCUMENT||code!=RESULT_OK)return;
-        pending=null;save.setEnabled(false);summary.setText("");sttKey.setText("");llmKey.setText("");
+        clearImport();
         if(data==null||data.getData()==null){
             message.setText("未收到設定檔，請重新選取。原有設定未變更。");return;
         }
@@ -288,7 +371,10 @@ public class VoiceSetup extends Activity {
         }catch(Exception invalid){
             message.setText("無法匯入。請確認選到支援的 Orbit 設定檔，且端點為 HTTPS。");return;
         }
-        summary.setText("辨識："+profile.sttModel+"（"+host(profile.stt)+"）\n潤稿："+profile.llmModel+"（"+host(profile.llm)+"）");
+        VoiceProfile.Service service=profile.service();
+        boolean replace=service==active||VoiceProfile.saved(this,service);
+        summary.setText((replace?"將取代並啟用：":"將新增並啟用：")+service.label+"\n"+describe(profile));
+        save.setText(replace?"確認端點並取代這組設定":"確認端點並儲存設定");
         pending=raw;save.setEnabled(true);message.setText("確認這兩個端點可信，再輸入各自的金鑰。");
     }
     private static String host(java.net.URI uri){return uri.getHost()+(uri.getPort()<0?"":":"+uri.getPort());}
@@ -296,7 +382,7 @@ public class VoiceSetup extends Activity {
         if(pending==null)return;
         try{
             VoiceProfile.save(this,pending,sttKey.getText().toString().trim(),llmKey.getText().toString().trim());
-            pending=null;save.setEnabled(false);summary.setText("");sttKey.setText("");llmKey.setText("");
+            clearImport();
             refreshCurrent();message.setText("設定已儲存；允許麥克風後即可使用語音。");
         }catch(org.json.JSONException invalid){message.setText("請填寫兩個有效的 API 金鑰。舊設定未變更。");}
         catch(Exception unavailable){message.setText("裝置無法安全儲存語音憑證。舊設定未變更。");}

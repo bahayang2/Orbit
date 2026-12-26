@@ -32,7 +32,7 @@ public class SpeechInput {
     public static final String REMOTE_RECORDING="錄音中，放開後辨識";
     public static final String PRIVACY="放開或單次觸發模式停頓 1.2 秒後送往辨識服務；啟用潤稿時另傳文字與提示詞。星環不保存錄音。";
     enum Mode {
-        AUTO("自動"), QUICK("快速辨識"), POLISH("智慧潤稿");
+        AUTO("自動"), QUICK("原文辨識"), POLISH("智慧潤稿"), SEARCH("搜尋辨識");
         final String label;
         Mode(String label){this.label=label;}
         boolean polish(boolean search){return this==POLISH||(this==AUTO&&!search);}
@@ -213,12 +213,13 @@ public class SpeechInput {
         final RemoteInput remote;
         final Consumer<String> status;
         final BiConsumer<String,String> result;
-        final VoiceApi api=new VoiceApi();
+        final VoiceApi api=new VoiceApi(context);
         final boolean local;
         final BooleanSupplier valid;
         final boolean single;
         final boolean toggle;
-        final boolean polish=Mode.read(context).polish(searchField);
+        final Mode mode=Mode.read(context);
+        final boolean polish=mode.polish(searchField);
         volatile boolean stopped,cancelled;
         volatile long releasedAt=Long.MAX_VALUE;
         Runnable timeout;
@@ -289,6 +290,11 @@ public class SpeechInput {
             catch(IOException|JSONException|RuntimeException e){done(null,error("轉寫",e));return;}
             if(cancelled)return;
             if(raw.isEmpty()){done(null,"辨識服務沒有回傳文字。");return;}
+            if(mode==Mode.SEARCH){
+                try{done(VoiceApi.withoutPunctuation(raw),"");}
+                catch(IOException empty){done(null,"沒有可搜尋的文字。");}
+                return;
+            }
             if(!polish){done(raw,"");return;}
             main.post(()->beginPolish(access,raw));
         }
@@ -381,7 +387,7 @@ public class SpeechInput {
                 main.post(()->{if(current==this&&!stopped)arm((seconds+3)*1000L,"錄音逾時，已取消。");});
                 boolean waitingForRoute=input!=null||bridge;
                 String bridgeAddress=null;
-                String recording=toggle?"錄音中，停頓 3 秒自動送出，OK 立即送出，返回取消":single?(local?"本機測音，停頓結束，不上傳":"錄音中，停頓 1.2 秒自動送出，OK 提早送出"):local?"本機測音中，放開結束":remote==null?"正在錄音… 放開後轉寫":
+                String recording=toggle?"錄音中，按 OK 送出，返回取消":single?(local?"本機測音，停頓結束，不上傳":"錄音中，停頓 1.2 秒自動送出，OK 提早送出"):local?"本機測音中，放開結束":remote==null?"正在錄音… 放開後轉寫":
                         input==null?"系統麥克風錄音中，放開後辨識":REMOTE_RECORDING;
                 if(!waitingForRoute)message(recording,true);
                 long start=SystemClock.elapsedRealtime(),deadline=start+seconds*1000L,next=start+150;
@@ -457,14 +463,14 @@ public class SpeechInput {
                         report=reading(recorder,captured,level,now-start,false,false);
                         message(report,true);next=now+200;
                     }else if(now>=next){
-                        String tip=toggle?"停頓 3 秒送出 · OK 立即送出 · 返回取消":single?"停頓 1.2 秒自動送出 · OK 提早送出":now-start>1000&&!level.audible()?"靠近麥克風說話":"放開辨識";
+                        String tip=toggle?"按 OK 送出 · 返回取消":single?"停頓 1.2 秒自動送出 · OK 提早送出":now-start>1000&&!level.audible()?"靠近麥克風說話":"放開辨識";
                         message(level.label(now-start,source(actual))+" · "+tip,true);
                         next=now+200;
                     }
                     if(n==0){SystemClock.sleep(10);continue;}
                     received+=n;
                     if(!local)out.append(buffer,n);
-                    if(single&&level.pauseReached(toggle?3000:1200)&&!stopped){
+                    if(single&&!toggle&&level.pauseReached(1200)&&!stopped){
                         releasedAt=now;
                         stopped=true;
                         main.post(()->{if(current==this)arm(3000,"結束錄音逾時，已取消。");});

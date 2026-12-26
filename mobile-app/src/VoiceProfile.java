@@ -17,9 +17,24 @@ import org.json.JSONTokener;
 final class VoiceProfile {
     static final int MAX_BYTES=256*1024;
     private static final String STORE="orbit.voice.v1";
+    enum Service {
+        OPENAI("OpenAI 雲端"), LOCAL("本地／自訂"),
+        LOCAL_ASR("混合：本地辨識 → OpenAI 潤稿"),
+        LOCAL_LLM("混合：OpenAI 辨識 → 本地潤稿");
+        final String label;
+        Service(String label){this.label=label;}
+        String slot(){return "profile."+name();}
+    }
+    Service service(){
+        boolean cloudAsr="api.openai.com".equalsIgnoreCase(stt.getHost());
+        boolean cloudLlm="api.openai.com".equalsIgnoreCase(llm.getHost());
+        return cloudAsr?(cloudLlm?Service.OPENAI:Service.LOCAL_LLM)
+                       :(cloudLlm?Service.LOCAL_ASR:Service.LOCAL);
+    }
     final URI stt,llm;
     final String sttModel,llmModel,language,prompt;
     final int seconds;
+    final boolean noPunctuation;
 
     VoiceProfile(String source)throws JSONException {
         this(source,false);
@@ -30,7 +45,10 @@ final class VoiceProfile {
         if(!stored)while(input.more()){
             if(" \t\r\n".indexOf(input.next())<0)throw new JSONException("語音設定後有多餘資料");
         }
-        if(integer(obj,"version")!=1||obj.length()!=8)throw new JSONException("不支援的語音設定格式");
+        boolean option=obj.has("no_punctuation");
+        if(integer(obj,"version")!=1||obj.length()!=(option?9:8)||
+                (option&&!(obj.get("no_punctuation") instanceof Boolean)))throw new JSONException("不支援的語音設定格式");
+        noPunctuation=option&&obj.getBoolean("no_punctuation");
         stt=endpoint(obj,"stt_url","/audio/transcriptions");
         llm=endpoint(obj,"llm_url","/chat/completions");
         sttModel=bounded(obj,"stt_model",256);
@@ -65,7 +83,9 @@ final class VoiceProfile {
         if(!"https".equalsIgnoreCase(uri.getScheme())||host==null||uri.getRawUserInfo()!=null||
                 uri.getRawQuery()!=null||uri.getRawFragment()!=null||uri.getPort()==0||uri.getPort()>65535||
                 uri.getRawAuthority().endsWith(":")||host.contains("%")||
-                ("llm_url".equals(key)&&("api.openai.com".equalsIgnoreCase(host)||"api.openai.com.".equalsIgnoreCase(host))))
+                ("llm_url".equals(key)&&("api.openai.com.".equalsIgnoreCase(host)||
+                    ("api.openai.com".equalsIgnoreCase(host)&&
+                     !URI.create("https://api.openai.com/v1/chat/completions").equals(uri)))))
             throw new JSONException("只接受有效的 HTTPS 模型端點");
         for(String label:host.split("\\."))
             if(!host.startsWith("[")&&label.length()>63)throw new JSONException("模型端點主機名稱過長");
@@ -92,11 +112,23 @@ final class VoiceProfile {
             sttKey=token(stored.get("stt_key"));llmKey=token(stored.get("llm_key"));
         }
     }
-    static Access load(Context context)throws JSONException,GeneralSecurityException,IOException {
+    static synchronized Access load(Context context)throws JSONException,GeneralSecurityException,IOException {
+        return open(context,context.getSharedPreferences(STORE,0).getString("profile",null));
+    }
+    private static Access open(Context context,String sealed)throws JSONException,GeneralSecurityException,IOException {
         if(!context.getSystemService(UserManager.class).isUserUnlocked())
             throw new UserNotAuthenticatedException();
-        String sealed=context.getSharedPreferences(STORE,0).getString("profile",null);
-        return sealed==null?null:new Access(new JSONObject(PairStore.openVoice(sealed)));
+        return sealed==null?null:new Access(new JSONObject(PairStore.openVoice(context,sealed)));
+    }
+    static boolean saved(Context context,Service service){
+        return context.getSharedPreferences(STORE,0).contains(service.slot());
+    }
+    static synchronized void select(Context context,Service service)throws JSONException,GeneralSecurityException,IOException {
+        SharedPreferences store=context.getSharedPreferences(STORE,0);
+        String sealed=store.getString(service.slot(),null);
+        Access target=open(context,sealed);
+        if(target==null||target.profile.service()!=service)throw new JSONException("語音設定不符");
+        activate(context,store,service,sealed);
     }
     static String readError(Exception failure){
         // Android providers sometimes wrap the actionable cause in a generic exception.
@@ -119,12 +151,31 @@ final class VoiceProfile {
             return "語音設定仍在，金鑰服務無法解密。請重啟再試，勿清除資料。";
         return "無法讀取語音設定，請稍後重試，勿清除資料。";
     }
-    static void save(Context context,String raw,String sttKey,String llmKey)throws JSONException,GeneralSecurityException,IOException {
+    static synchronized void save(Context context,String raw,String sttKey,String llmKey)throws JSONException,GeneralSecurityException,IOException {
         JSONObject value=new JSONObject().put("profile",raw).put("stt_key",token(sttKey)).put("llm_key",token(llmKey));
-        new VoiceProfile(raw);
+        Service service=new VoiceProfile(raw).service();
         SharedPreferences store=context.getSharedPreferences(STORE,0);
-        String sealed=PairStore.sealVoice(value.toString());
-        if(!PairStore.commitOrRestore(store,store.edit().putString("profile",sealed),"profile"))
+        String sealed=PairStore.sealVoice(context,value.toString());
+        activate(context,store,service,sealed);
+    }
+    private static void activate(Context context,SharedPreferences store,Service service,String sealed)throws IOException {
+        String previous=store.getString("profile",null);
+        SharedPreferences.Editor edit=store.edit().putString("profile",sealed).putString(service.slot(),sealed);
+        // Older installs (including provisioned TVs) only have the active ciphertext.
+        String oldSlot="profile.legacy";
+        for(Service s:Service.values())if(previous!=null&&previous.equals(store.getString(s.slot(),null))){
+            previous=null;
+            break;
+        }
+        if(previous!=null){
+            try{oldSlot=open(context,previous).profile.service().slot();}
+            catch(GeneralSecurityException|IOException|JSONException|IllegalArgumentException unavailable){
+                // Keep an unreadable legacy value intact when recovering by explicit import.
+                if(store.contains(oldSlot))throw new IOException("Cannot preserve legacy profile",unavailable);
+            }
+            if(!oldSlot.equals(service.slot()))edit.putString(oldSlot,previous);
+        }
+        if(!PairStore.commitOrRestore(store,edit,"profile",service.slot(),oldSlot))
             throw new IOException("profile save failed");
     }
 }

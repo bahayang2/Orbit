@@ -116,6 +116,23 @@ public final class PairStore {
     static String sealVoice(String value)throws GeneralSecurityException,IOException{
         return encrypt(value,key("orbit.voice.v1",true));
     }
+    private static SecretKey provisionedVoiceKey(Context c)throws IOException,InvalidKeyException{
+        if(!"DBBOX5C".equals(android.os.Build.MODEL)||!"tw.local.orbitime".equals(c.getPackageName()))
+            throw new InvalidKeyException();
+        byte[] raw=Files.readAllBytes(new File(c.getNoBackupFilesDir(),"orbit.voice.local").toPath());
+        if(raw.length!=32)throw new InvalidKeyException();
+        return new SecretKeySpec(raw,"AES");
+    }
+    static String sealVoice(Context c,String value)throws GeneralSecurityException,IOException{
+        // Only explicitly provisioned MAX1 boxes opt in; a Keystore failure never enables this.
+        if("DBBOX5C".equals(android.os.Build.MODEL)&&"tw.local.orbitime".equals(c.getPackageName())
+                &&new File(c.getNoBackupFilesDir(),"orbit.voice.local").isFile())
+            return LOCAL+encrypt(value,provisionedVoiceKey(c));
+        return sealVoice(value);
+    }
+    static String openVoice(Context c,String value)throws GeneralSecurityException,IOException{
+        return value.startsWith(LOCAL)?decrypt(value.substring(LOCAL.length()),provisionedVoiceKey(c)):openVoice(value);
+    }
     static String openVoice(String value)throws GeneralSecurityException,IOException{
         SecretKey wrapping=key("orbit.voice.v1",false);
         if(wrapping==null)throw new UnrecoverableKeyException("Missing voice key");

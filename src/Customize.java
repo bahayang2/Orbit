@@ -9,10 +9,10 @@ import android.widget.*;
 
 public class Customize extends Activity{
     static final int[] COLORS={0xff155ad4,0xff006b5e,0xff773ac0,0xffae4100};
-    static final String[] KEYS={"height","font","focus","gap","dark","dynamic","learn","compact","contrast"};
-    static final String[] LABEL={"鍵盤高度","字體大小","焦點顏色","按鍵間距","深色模式","略過無效注音","記住常選字詞","手機直向數字","高對比"};
+    static final String[] KEYS={"height","font","focus","gap","dark","dynamic","learn","compact","contrast","shortcuts"};
+    static final String[] LABEL={"鍵盤高度","字體大小","焦點顏色","按鍵間距","深色模式","略過無效注音","記住常選字詞","手機直向數字","高對比","常用字串快捷列"};
     static final String[][] VALUES={{"精簡","標準","舒適","加高"},{"小","標準","大","特大"},
-            {"藍色","青綠","紫色","橙色"},{"窄","標準","寬","特寬"},{"關","開"},{"關","開"},{"關","開"},{"九宮格","單列"},{"關","開"}};
+            {"藍色","青綠","紫色","橙色"},{"窄","標準","寬","特寬"},{"關","開"},{"關","開"},{"關","開"},{"九宮格","單列"},{"關","開"},{"關","開"}};
     private static final int MIC=KEYS.length+2;
     final Button[] buttons=new Button[KEYS.length+3];
     SharedPreferences prefs;
@@ -48,7 +48,7 @@ public class Customize extends Activity{
         catch(ClassCastException damaged){return fallback;}
     }
     int value(int i){
-        if(i>=4)return flag(prefs,KEYS[i],i==5||i==6)?1:0;
+        if(i>=4)return flag(prefs,KEYS[i],i==5||i==6||i==9)?1:0;
         return scale(prefs,KEYS[i]);
     }
     void decorate(int i){

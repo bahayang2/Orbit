@@ -12,10 +12,14 @@ import java.util.concurrent.*;
 import tw.local.orbitphone.Discovery;
 import tw.local.orbitphone.Invite;
 import tw.local.orbitphone.PairStore;
+import tw.local.orbitphone.PhraseStore;
 import tw.local.orbitphone.Wire;
 
 final class Remote {
     static final long VALID_MS=120000;
+    private static final int PHRASE_LIMIT=1024*1024;
+    private static final int PHRASE_CHUNK=21000;
+    static final long APPROVAL_MS=60000;
     private static final Handler main=new Handler(Looper.getMainLooper());
     private static final ExecutorService worker=Executors.newSingleThreadExecutor();
     private static final ScheduledExecutorService timers=Executors.newSingleThreadScheduledExecutor();
@@ -24,18 +28,40 @@ final class Remote {
     private static final ExecutorService readers=Executors.newCachedThreadPool();
     private static final ExecutorService events=Executors.newSingleThreadExecutor();
     private static Remote active;
+    private static volatile Context application;
     private static volatile Map<String,String> grants=Collections.emptyMap();
     private static OrbitIME ime;
     private static String token;
     static Runnable observer;
     private static void notifyList(){if(observer!=null)observer.run();}
     static Map<String,String> phones(){return grants;}
+    private String approvedPhone;
+    private long approvalUntil;
+    private volatile Socket exporting;
+    static synchronized boolean approveRead(String id){
+        if(active==null||active.closed||!grants.containsKey(id))return false;
+        clearRead();
+        active.approvedPhone=id;
+        active.approvalUntil=SystemClock.elapsedRealtime()+APPROVAL_MS;
+        return true;
+    }
+    static synchronized void clearRead(){
+        if(active==null)return;
+        active.approvedPhone=null;
+        if(active.exporting!=null)close(active.exporting);
+        active.exporting=null;
+    }
+    static synchronized boolean canRead(String id){
+        return active!=null&&!active.closed&&id.equals(active.approvedPhone)&&
+            grants.containsKey(id)&&SystemClock.elapsedRealtime()<active.approvalUntil;
+    }
     static boolean online(String key){return active!=null&&active.channels.containsKey(key);}
     static String key(){
         if(active!=null&&active.issued!=null)return active.issued;
         return grants.isEmpty()?null:grants.keySet().iterator().next();
     }
     static boolean restore(Context c){
+        application=c.getApplicationContext();
         if(grants.isEmpty()){
             try{grants=Collections.unmodifiableMap(PairStore.phones(c));}
             catch(IllegalStateException e){return false;}
@@ -43,20 +69,23 @@ final class Remote {
         if(!grants.isEmpty())ensure();
         return true;
     }
-    static boolean save(Context c,Map<String,String> next){
+    static synchronized boolean save(Context c,Map<String,String> next){
         if(!PairStore.savePhones(c,next))return false;
+        clearRead();
+        application=c.getApplicationContext();
         grants=Collections.unmodifiableMap(new LinkedHashMap<>(next));
         if(active!=null){
             for(String id:new ArrayList<>(active.channels.keySet()))
                 if(!grants.containsKey(id))active.disconnect(id,"REVOKED");
             active.receipts.keySet().retainAll(grants.keySet());
+            active.phraseReceipts.keySet().retainAll(grants.keySet());
             active.latest.keySet().retainAll(grants.keySet());
             stopIfUnused();
         }
         notifyList();
         return true;
     }
-    static void configure(String value){
+    static synchronized void configure(String value){
         if(active!=null)active.shutdown();
         grants=value==null?Collections.emptyMap():Collections.singletonMap(value,"手機 1");
         ime=null;token=null;
@@ -114,6 +143,8 @@ final class Remote {
     private volatile ServerSocket listener;
     private final Discovery discovery=new Discovery();
     private final Set<Socket> pending=ConcurrentHashMap.newKeySet();
+    // Independent of editor lifetimes; serialized with grant removal on Remote.class.
+    private final Map<String,LinkedHashMap<String,String>> phraseReceipts=new HashMap<>();
     // These maps and all editor operations belong to the main thread.
     private final Map<String,Wire> channels=new HashMap<>();
     private final Map<String,Long> latest=new HashMap<>();
@@ -215,6 +246,19 @@ final class Remote {
                 }
                 return;
             }
+            if(first.startsWith("PHRASES ")){
+                if(first.equals("PHRASES FETCH")||first.startsWith("PHRASES ADD ")||first.startsWith("PHRASES UPDATE ")){
+                    expire.cancel(false);
+                    expire=timers.schedule(()->close(s),20,TimeUnit.SECONDS);
+                    if(first.equals("PHRASES FETCH"))exportPhrases(s,wire,id);
+                    else wire.send(receiveBatch(s,wire,id,first));
+                }else{
+                    int split=first.indexOf('\n');
+                    if(split!=40||!first.substring(8,split).matches("[0-9a-f]{32}"))wire.send("FAILED");
+                    else wire.send(mergePhrases(s,id,first.substring(8,split),first.substring(split+1),false));
+                }
+                return;
+            }
             if(!first.equals("CHECK")){
                 wire.send(dispatch(s,()->execute(id,first)));
                 return;
@@ -242,6 +286,74 @@ final class Remote {
             readers.execute(()->serve(s,id,wire));
         }catch(IOException|GeneralSecurityException ignored){/* incomplete or unauthorized handshake */}
         finally{expire.cancel(false);pending.remove(s);if(!transferred)close(s);}
+    }
+    private void exportPhrases(Socket socket,Wire wire,String key)throws IOException,GeneralSecurityException{
+        // Claim before reading any data. Two authenticated sockets cannot spend the same approval.
+        synchronized(Remote.class){
+            if(active==this&&application!=null&&canRead(key)&&!socket.isClosed()){
+                approvedPhone=null;
+                exporting=socket;
+            }
+        }
+        try{
+            if(exporting!=socket){wire.send("DENIED");return;}
+            String json;
+            try{json=PhraseStore.load(application).exportJson();}
+            catch(IOException unavailable){wire.send("FAILED_READ");return;}
+            if(json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>PHRASE_LIMIT){
+                wire.send("TOO_LARGE");return;
+            }
+            wire.send("PHRASES DATA "+json.length());
+            for(int start=0;start<json.length();){
+                int end=Math.min(start+PHRASE_CHUNK,json.length());
+                if(Wire.splitsPair(json,end))end--;
+                wire.send(json.substring(start,end));
+                start=end;
+            }
+        }finally{
+            synchronized(Remote.class){if(exporting==socket)exporting=null;}
+        }
+    }
+    // The whole delivery stays on one authenticated connection. Only a complete document can commit.
+    private String receiveBatch(Socket socket,Wire wire,String key,String header)throws IOException,GeneralSecurityException{
+        if(!header.matches("PHRASES (ADD|UPDATE) [0-9a-f]{32} [1-9][0-9]{0,6}"))return "FAILED";
+        String[] fields=header.split(" ");
+        String id=fields[2];
+        int length=Integer.parseInt(fields[3]);
+        if(length>PHRASE_LIMIT)return id+" FAILED";
+        if(!grants.containsKey(key))return "REVOKED";
+        wire.send(id+" READY");
+        StringBuilder json=new StringBuilder();
+        int bytes=0;
+        while(json.length()<length){
+            String chunk=wire.receive();
+            bytes+=chunk.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+            int expected=Math.min(PHRASE_CHUNK,length-json.length());
+            if(bytes>PHRASE_LIMIT||chunk.length()>expected||
+                    (chunk.length()!=expected&&chunk.length()!=PHRASE_CHUNK-1))return id+" FAILED";
+            json.append(chunk);
+        }
+        return mergePhrases(socket,key,id,json.toString(),fields[1].equals("UPDATE"));
+    }
+    private String mergePhrases(Socket socket,String key,String id,String json,boolean update)throws GeneralSecurityException{
+        byte[] digest=java.security.MessageDigest.getInstance("SHA-256")
+                .digest(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        String fingerprint=(update?"U":"A")+android.util.Base64.encodeToString(digest,android.util.Base64.NO_WRAP);
+        synchronized(Remote.class){
+            if(closed||socket.isClosed()||!grants.containsKey(key))return "REVOKED";
+            LinkedHashMap<String,String> history=phraseReceipts.computeIfAbsent(key,k->new LinkedHashMap<>());
+            String prior=history.get(id);
+            if(prior!=null)return prior.startsWith(fingerprint)?prior.substring(fingerprint.length()):"FAILED";
+            if(application==null)return "FAILED";
+            try{
+                int changed=PhraseStore.load(application).mergeJson(json,update);
+                if(changed>0)main.post(()->{if(ime!=null)ime.externalPhrasesChanged();});
+                String reply=id+" MERGED "+changed;
+                history.put(id,fingerprint+reply);
+                if(history.size()>128)history.remove(history.keySet().iterator().next());
+                return reply;
+            }catch(IOException e){return id+" FAILED";}
+        }
     }
     private void serve(Socket socket,String id,Wire wire){
         try{

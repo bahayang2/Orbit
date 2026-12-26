@@ -9,7 +9,8 @@ buildDir = '../build/ime-tests'
 android {
     namespace 'tw.local.orbitime'
     compileSdk 30
-    defaultConfig { minSdk 26; targetSdk 30 }
+    // Match both production manifests; @Config selects the test runtime.
+    defaultConfig { minSdk 26; targetSdk 34 }
     sourceSets {
         main {
             manifest.srcFile '../AndroidManifest.xml'
@@ -20,6 +21,8 @@ android {
         test.java.srcDirs = ['ime']
     }
     testOptions.unitTests.includeAndroidResources = true
+    // Robolectric creates multiple full TV dictionaries in the same worker.
+    testOptions.unitTests.all { maxHeapSize = '1536m' }
 }
 dependencies {
     implementation files('../mobile-app/libs/core-3.5.4.jar')

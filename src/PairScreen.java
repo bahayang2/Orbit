@@ -27,7 +27,7 @@ public final class PairScreen extends Activity implements Remote.Pairing {
     private final Map<String,Button> buttons=new LinkedHashMap<>();
     private final Runnable update=this::updateStatus;
     private int size;
-    private boolean unreadable;
+    private boolean unreadable,resumed;
     private android.app.AlertDialog confirmation;
     private final Runnable expired=()->{
         if(Remote.awaitingScan(this))message("配對碼已過期","請重新產生 QR Code。");
@@ -95,7 +95,17 @@ public final class PairScreen extends Activity implements Remote.Pairing {
         clear();
         super.onStop();
     }
+    @Override protected void onResume(){
+        super.onResume();
+        resumed=true;
+    }
+    @Override protected void onPause(){
+        resumed=false;
+        Remote.clearRead();
+        super.onPause();
+    }
     private void clear(){
+        Remote.clearRead();
         if(confirmation!=null){
             confirmation.dismiss();
             confirmation=null;
@@ -136,13 +146,29 @@ public final class PairScreen extends Activity implements Remote.Pairing {
     private void manage(String id){
         String name=Remote.phones().get(id);
         if(name==null)return;
+        boolean approved=Remote.canRead(id);
         confirmation=new android.app.AlertDialog.Builder(this).setTitle(name)
-            .setItems(new String[]{"重新命名","解除這支手機的配對"},(d,i)->{
+            .setItems(new String[]{"重新命名","解除這支手機的配對",approved?"取消讀取授權":"允許讀取常用字串"},(d,i)->{
                 if(i==0)rename(id,name);
+                else if(i==2){
+                    if(!approved)confirmRead(id,name);
+                    else if(Remote.canRead(id))Remote.clearRead();
+                }
                 else confirmation=new android.app.AlertDialog.Builder(this)
                     .setTitle("解除「"+name+"」的配對？").setMessage("這支手機將立即中斷連線，其他手機不受影響。")
                     .setNegativeButton("取消",null).setPositiveButton("解除配對",(dialog,k)->change(id,null)).show();
             }).setNegativeButton("取消",null).show();
+    }
+    private void confirmRead(String id,String name){
+        confirmation=new android.app.AlertDialog.Builder(this)
+            .setTitle("允許「"+name+"」讀取全部常用字串？")
+            .setMessage("包含隱藏的原文、別名與分類。僅限這支手機在 60 秒內讀取一次。離開配對頁即取消授權。")
+            .setNegativeButton("取消",null).setPositiveButton("允許一次",(dialog,k)->{
+                if(!resumed||dialog!=confirmation||!confirmation.isShowing()||isFinishing()||
+                        Remote.observer!=update||!name.equals(Remote.phones().get(id)))return;
+                if(Remote.approveRead(id))Toast.makeText(this,"請在 60 秒內從這支手機讀取，並留在配對頁。",Toast.LENGTH_LONG).show();
+            }).show();
+        confirmation.getButton(-2).requestFocus();
     }
     private void rename(String id,String name){
         EditText field=new EditText(this);
@@ -190,7 +216,7 @@ public final class PairScreen extends Activity implements Remote.Pairing {
     @Override public void paired(){
         if(Remote.phones().isEmpty())message("尚未配對手機","選擇「重新產生 QR Code」新增手機。");
         else message("已配對手機 · "+Remote.phones().size()+" 支",
-            "選擇左側手機可重新命名或解除配對。\n開啟星環鍵盤後，已連線的手機都能輸入。");
+            "選擇左側手機可允許讀取常用字串、重新命名或解除配對。\n開啟星環鍵盤後，已連線的手機都能輸入。");
     }
     @Override public void unavailable(){
         if(Remote.key()!=null)

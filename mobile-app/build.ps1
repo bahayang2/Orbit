@@ -9,7 +9,10 @@ $out="$PSScriptRoot/build"
 $version=([xml](Get-Content -Raw "$PSScriptRoot/AndroidManifest.xml")).manifest.versionName
 if($version -notmatch '^[0-9][0-9A-Za-z._+-]*$'){throw 'Invalid android:versionName'}
 $base="$out/OrbitPhone-$version"
-$tmp=New-Item -ItemType Directory -Force "$out/work.$([guid]::NewGuid())"
+New-Item -ItemType Directory -Force $out | Out-Null
+Get-ChildItem -LiteralPath $out -File | Where-Object Name -Match '^OrbitPhone-[0-9][0-9A-Za-z._+-]*\.apk(\.idsig)?$' | Remove-Item -Force
+if(Test-Path -LiteralPath "$out/work"){Remove-Item -LiteralPath "$out/work" -Force -Recurse}
+$tmp=New-Item -ItemType Directory "$out/work"
 try {
     $src=(Get-ChildItem "$PSScriptRoot/src" -Filter *.java).FullName
     $qr="$PSScriptRoot/libs/core-3.5.4.jar"

@@ -73,8 +73,6 @@ def endpoint(config, field, suffix):
             raise ValueError
     except ValueError:
         raise ExportError(f"{field} 必須是有效的 HTTPS URL，不可含帳密、查詢或片段。") from None
-    if field == "llm_base_url" and dns_name == "api.openai.com":
-        raise ExportError("不支援 OpenAI 官方端點的請求格式。")
     path = url.path.rstrip("/")
     if not path.endswith(suffix):
         path += suffix
@@ -84,6 +82,8 @@ def endpoint(config, field, suffix):
     if port not in (None, 443):
         authority += f":{port}"
     result = urlunsplit(("https", authority, path, "", ""))
+    if field == "llm_base_url" and dns_name == "api.openai.com" and result != "https://api.openai.com/v1/chat/completions":
+        raise ExportError("OpenAI 官方潤稿端點請使用 https://api.openai.com/v1。")
     if len(result) > 2048:
         raise ExportError(f"{field} 完整端點不可超過 2048 字元。")
     return result

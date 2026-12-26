@@ -14,7 +14,8 @@ import java.security.GeneralSecurityException;
 import static tw.local.orbitphone.Style.*;
 
 public final class Home extends Activity {
-    private static final int SCAN=1, LIMIT=65536;
+    private static final int SCAN=1;
+    static final int LIMIT=65536;
     private String address,secret,token,lastTarget,tvId;
     private PairStore.Pair connectedPair;
     private java.util.List<PairStore.Pair> pairs=new java.util.ArrayList<>();
@@ -27,7 +28,7 @@ public final class Home extends Activity {
     private TextView status,count,notice;
     private LinearLayout input;
     private EditText draft;
-    private Button scan,send,forget,picker;
+    private Button scan,send,forget,picker,phrases;
     private final Button[] edits=new Button[Wire.Edit.values().length];
     private Button heldEdit;
     private static final String EDITING="正在操作電視…",EDITED="電視已接收操作。";
@@ -154,7 +155,7 @@ public final class Home extends Activity {
             edits[i]=button;
         }
         ui.add(input,controls,SM);
-        ui.add(input,ui.line("已記住這台電視。草稿不會儲存，請勿傳送密碼。",NOTE,MUTED),MD);
+        ui.add(input,ui.line("草稿不會儲存，請勿傳送密碼。",NOTE,MUTED),MD);
         scan=ui.button("",true,v->{
             if(!joining&&!sending)startActivityForResult(new Intent(this,Scan.class),SCAN);
         });
@@ -176,6 +177,10 @@ public final class Home extends Activity {
                 });
         });
         ui.add(box,forget,SM);
+        phrases=ui.button("常用字串",false,v->{
+            if(!joining&&!sending)startActivityForResult(new Intent(this,PhraseScreen.class),PhraseScreen.PICK_PHRASE);
+        });
+        ui.add(box,phrases,SM);
         ui.add(box,ui.button("語音輸入設定",false,v->startActivity(new Intent(this,VoiceSetup.class))),SM);
         draft.addTextChangedListener(new TextWatcher(){
             private int removed;
@@ -185,7 +190,7 @@ public final class Home extends Activity {
             public void onTextChanged(CharSequence s,int start,int before,int count){
                 if(deliveryNotice!=null){
                     if(deliveryNotice.contentEquals(notice.getText()))
-                        notice.setText(s.length()>0?"草稿尚未送出。":"");
+                        notice.setText(deliveryWarning+(s.length()>0?"草稿尚未送出。":""));
                     deliveryNotice=null;
                 }
                 draftRevision++;
@@ -428,7 +433,8 @@ public final class Home extends Activity {
         boolean canEdit=ready&&(!sending||!pending.isEmpty())&&pending.size()<12;
         if(!canEdit)stopRepeat();
         boolean idle=!joining&&!sending&&heldEdit==null;
-        input.setVisibility(linked?View.VISIBLE:View.GONE);
+        input.setVisibility(linked||bytes>0?View.VISIBLE:View.GONE);
+        phrases.setEnabled(idle);
         picker.setVisibility(pairs.isEmpty()?View.GONE:View.VISIBLE);
         String name=tvId==null?"電視":nameOf(tvId);
         label(picker,tvId==null?"選擇電視":"電視："+name+"　切換");
@@ -452,13 +458,22 @@ public final class Home extends Activity {
         secret=address=token=lastTarget=null;
         joining=false;
     }
+    private final Runnable retryPhrases=new Runnable(){
+        public void run(){
+            if(!foreground)return;
+            PhraseSync.retry(Home.this);
+            scan.postDelayed(this,30000);
+        }
+    };
     @Override protected void onResume(){
         super.onResume();
         foreground=true;
         checkTarget();
+        retryPhrases.run();
     }
     @Override protected void onPause(){
         foreground=false;
+        scan.removeCallbacks(retryPhrases);
         generation++;
         if(joining){
             joining=false;
@@ -508,6 +523,21 @@ public final class Home extends Activity {
     }
     @Override protected void onActivityResult(int code,int result,Intent data){
         super.onActivityResult(code,result,data);
+        if(code==PhraseScreen.PICK_PHRASE){
+            if(result!=RESULT_OK||data==null)return;
+            String phrase=data.getStringExtra(PhraseScreen.EXTRA_PHRASE);
+            if(TextUtils.isEmpty(phrase)||!Wire.validText(phrase))return;
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            // Append even when a range was selected. Keep the ordinary send/target confirmation path.
+            draft.append(phrase);
+            draft.setSelection(draft.length());
+            draft.requestFocus();
+            draftTarget=null;
+            notice.setText(deliveryWarning+(bytes>LIMIT?"草稿超出上限，請縮短後再送出。":
+                secret==null?"已加入草稿。請先配對電視，再手動送出。":"已加入草稿，尚未送出。"));
+            deliveryNotice=notice.getText().toString();
+            return;
+        }
         if(code!=SCAN)return;
         if(result!=RESULT_OK){
             String error=data==null?null:data.getStringExtra("error");
