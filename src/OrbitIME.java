@@ -157,6 +157,40 @@ public class OrbitIME extends InputMethodService {
                 &&!reading.allowed.get(c)&&!words.startsNext(reading,c);
     }
     Board board;
+    PhraseMenu phrases;
+    boolean editingPhrase(){return phrases!=null&&phrases.editing();}
+    boolean phrasePanel(){return phrases!=null&&!phrases.editing();}
+    void resetPhraseInput(){
+        clearCandidates();forgetSelection();hint="";
+    }
+    void closePhrases(){
+        if(phrases==null)return;
+        if(editingPhrase())phrases.restore();
+        phrases=null;
+        board.cancelTouch();board.clearAccessibilityTargets();refresh();
+    }
+    private void openPhrases(){
+        if(sessionPrivate){hint="私人欄位無法使用常用字串";return;}
+        if(!code.isEmpty()){hint="請先選字或取消注音";return;}
+        try{
+            phrases=new PhraseMenu(this);
+            resetPhraseInput();
+            board.clearAccessibilityTargets();
+        }catch(org.json.JSONException|ClassCastException damaged){
+            hint="無法讀取常用字串，已保留原資料";
+        }
+    }
+    void insertPhrase(String text){
+        EditorInfo info=getCurrentInputEditorInfo();
+        if(!sameField(info)||privateEditor(info)||!isInputViewShown()||
+                phoneTarget==null||phoneTarget!=getCurrentInputConnection()){
+            closePhrases();hint="輸入欄位已變更，未插入";refresh();return;
+        }
+        if(!emit(text)){
+            phrases.notice=play?hint:"未能輸入，請重試";refresh();return;
+        }
+        closePhrases();
+    }
     boolean sessionActive;
     private int sessionFieldId,sessionLayout;
     private String sessionPackage;
@@ -205,6 +239,7 @@ public class OrbitIME extends InputMethodService {
     };
     private final Runnable longPress=()->{
         if(!confirming||longAction||!isInputViewShown()||board.functionKey().equals("語音"))return;
+        if(phrasePanel())return;
         if(speech.active()){speech.cancel();hint="";}
         longAction=true;
         if(board.expanded){board.closeGrid();return;}
@@ -221,7 +256,7 @@ public class OrbitIME extends InputMethodService {
     private final Runnable backDelete=()->{
         if(held.indexOfKey(KeyEvent.KEYCODE_BACK)<0||backConsumed||!isInputViewShown())return;
         backConsumed=true;
-        erase();
+        if(phrasePanel())phrases.back();else erase();
     };
     private void consumePendingBack(){
         if(held.indexOfKey(KeyEvent.KEYCODE_BACK)<0)return;
@@ -233,10 +268,12 @@ public class OrbitIME extends InputMethodService {
         held.delete(KeyEvent.KEYCODE_BACK);
     }
     private void shortBack(){
-        if(board.expanded)board.closeGrid();
+        if(phrasePanel())phrases.back();
+        else if(board.expanded)board.closeGrid();
         else if(!code.isEmpty()){clearCandidates();board.leaveCandidates();refresh();}
         else if(board.row==0){board.leaveCandidates();refresh();}
         else if(symbols){symbols=false;board.reset();refresh();}
+        else if(editingPhrase())phrases.back();
         else requestHideSelf(0);
     }
     @Override public void onCreate(){
@@ -252,6 +289,7 @@ public class OrbitIME extends InputMethodService {
     @Override public boolean onEvaluateFullscreenMode(){return false;}
     @Override public boolean onEvaluateInputViewShown(){return true;}
     @Override public View onCreateInputView(){
+        closePhrases();
         if(board!=null)cancelRemotePresses();
         return board=new Board(this);
     }
@@ -266,6 +304,7 @@ public class OrbitIME extends InputMethodService {
         stopMove();cancelPress();releaseBack();held.clear();
     }
     private void clearSession(){
+        closePhrases();
         if(board!=null){
             board.resetVoiceInteraction();
             board.clearAccessibilityTargets();
@@ -292,7 +331,7 @@ public class OrbitIME extends InputMethodService {
     }
     boolean voiceField(){
         EditorInfo info=getCurrentInputEditorInfo();
-        return sameField(info)&&(info.inputType&InputType.TYPE_MASK_CLASS)==InputType.TYPE_CLASS_TEXT
+        return phrases==null&&sameField(info)&&(info.inputType&InputType.TYPE_MASK_CLASS)==InputType.TYPE_CLASS_TEXT
             &&!privateEditor(info);
     }
     String voiceLabel(){return speech.polishing()?"用原文":speech.finishing()?"處理中":speech.active()?"錄音中":"語音";}
@@ -446,6 +485,7 @@ public class OrbitIME extends InputMethodService {
         boolean replaced=sessionActive&&phoneTarget!=getCurrentInputConnection();
         stopPhone();
         if(replaced){
+            closePhrases();
             // The same field may keep its composition, but not gestures targeting the old connection.
             if(!play)forgetSelection();
             cancelRemotePresses();
@@ -459,6 +499,7 @@ public class OrbitIME extends InputMethodService {
     @Override public void onDestroy(){Sk1Voice.hidden(this);detachMic();speech.cancel();stopPhone();super.onDestroy();}
     @Override public void onStartInputView(EditorInfo info,boolean restarting){
         super.onStartInputView(info,restarting);
+        closePhrases();
         readStyle();if(board!=null)board.requestLayout();
         boolean password=passwordEditor(info);
         boolean restricted=privateEditor(info);
@@ -517,7 +558,7 @@ public class OrbitIME extends InputMethodService {
                 phoneTarget!=getCurrentInputConnection()||phoneEditor!=getCurrentInputEditorInfo())
             return "OFF";
         if(phoneDescription==null||privateEditor(phoneEditor))return "BLOCKED";
-        if(confirming||board.expanded||board.touchEditing()||speech.active()||held.indexOfKey(KeyEvent.KEYCODE_DEL)>=0||
+        if(phrases!=null||confirming||board.expanded||board.touchEditing()||speech.active()||held.indexOfKey(KeyEvent.KEYCODE_DEL)>=0||
                 (!backConsumed&&held.indexOfKey(KeyEvent.KEYCODE_BACK)>=0))return "BUSY";
         for(int i=0;i<held.size();i++){
             int key=held.keyAt(i);
@@ -563,6 +604,7 @@ public class OrbitIME extends InputMethodService {
     }
     @Override public void onWindowHidden(){
         Sk1Voice.hidden(this);
+        closePhrases();
         detachMic();
         cancelRemotePresses();
         if(board!=null){board.cancelTouch();board.invalidate();}
@@ -593,6 +635,7 @@ public class OrbitIME extends InputMethodService {
         return info!=null&&info.actionLabel!=null&&info.actionId!=0;
     }
     String action(){
+        if(editingPhrase())return "儲存";
         EditorInfo e=getCurrentInputEditorInfo();if(e==null)return "完成";
         if(newlineOnly(e))return "換行";
         if(customAction(e)){
@@ -744,7 +787,7 @@ public class OrbitIME extends InputMethodService {
     }
     private void switchLanguage(){
         board.rememberFocus();if(!settle())return;zh=!zh;symbols=shift=caps=false;
-        if(!secure)getSharedPreferences("style",0).edit().putBoolean("zh",zh).apply();
+        if(!secure&&!editingPhrase())getSharedPreferences("style",0).edit().putBoolean("zh",zh).apply();
         board.restoreFocus();refresh();
     }
     private void phonetic(String s){
@@ -949,6 +992,10 @@ public class OrbitIME extends InputMethodService {
         return result;
     }
     private void submit(){
+        if(editingPhrase()){
+            if(settle())phrases.save();
+            return;
+        }
         InputConnection ic=getCurrentInputConnection();
         if(!play&&ic==null)return;
         if(!settle())return;
@@ -992,6 +1039,8 @@ public class OrbitIME extends InputMethodService {
             settle(k);refresh();return;
         }
         switch(k){
+            case "設定":openPhrases();break;
+            case "取消":if(editingPhrase())phrases.back();break;
             case "語言":switchLanguage();return;
             case "符號":case "返回":if(!settle())return;symbols=!symbols;board.reset();break;
             case "⇧":if(caps){caps=shift=false;}else if(shift){caps=true;shift=false;}else shift=true;break;
@@ -1022,6 +1071,11 @@ public class OrbitIME extends InputMethodService {
             return super.onKeyDown(k,event);
         boolean pageKey=(k==92||k==93||k==166||k==167)&&choices.length>0;
         boolean language=k==204||k==82;
+        if(phrasePanel()&&!confirm(k)&&k!=KeyEvent.KEYCODE_BACK&&(k<19||k>22)){
+            if(n==0&&(k==92||k==93||k==166||k==167))
+                phrases.move((k==92||k==166?-1:1)*PhraseMenu.VISIBLE);
+            hold(k,event);return true;
+        }
         boolean editing=k==67||language||pageKey||(k>=7&&k<=16);
         if(n>0&&held.indexOfKey(k)<0&&(editing||confirm(k)||k==KeyEvent.KEYCODE_BACK||(k>=19&&k<=22)))
             return true;

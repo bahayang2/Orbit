@@ -9,7 +9,7 @@ import tw.local.orbitphone.Wire;
 
 final class Board extends ViewGroup {
     private final OrbitIME ime;
-    private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.SUBPIXEL_TEXT_FLAG);
+    private final android.text.TextPaint paint=new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG|Paint.SUBPIXEL_TEXT_FLAG);
     private final Path iconPath=new Path();
     private final RectF drawBox=new RectF(),drawShadow=new RectF();
     final ArrayList<ArrayList<Key>> rows=new ArrayList<>();
@@ -114,6 +114,7 @@ final class Board extends ViewGroup {
         Remote.changed();
     }
     void cancelTouch(){
+        menuDown=-1;
         cancelCandidateTouch();
         pressedRow=pressedCol=-1;voiceTouch=VoiceTouch.NONE;
         touchEditing(false);
@@ -171,6 +172,7 @@ final class Board extends ViewGroup {
     }
     String functionKey(){return row==0?"":key();}
     void activate(){
+        if(ime.phrasePanel()){ime.phrases.choose(ime.phrases.index);return;}
         if(expanded){ime.select(gridIndex);return;}
         if(!rows.isEmpty()&&(row==0||!ime.blocked(key())))ime.tap(key());
     }
@@ -203,8 +205,8 @@ final class Board extends ViewGroup {
     private static final String[] DIGIT_STRIP=letters("123456789.0-");
     private static final String[][] SYMBOLS=keyRows("@#$%&-+()","!/?:;~*=<>","_[]{}|^\\'\"","，。！？「」、《》⌫");
     private static final String[][] ZHUYIN=keyRows("ㄅㄉˇˋㄓˊ˙ㄚㄞㄢㄦ","ㄆㄊㄍㄐㄔㄗㄧㄛㄟㄣ","ㄇㄋㄎㄑㄕㄘㄨㄜㄠㄤ","ㄈㄌㄏㄒㄖㄙㄩㄝㄡㄥ⌫");
-    private static final String[][] LOWER=keyRows("qwertyuiop","asdfghjkl","⇧zxcvbnm⌫","@.-_/:?!'");
-    private static final String[][] UPPER=keyRows("QWERTYUIOP","ASDFGHJKL","⇧ZXCVBNM⌫","@.-_/:?!'");
+    private static final String[][] LOWER=keyRows("qwertyuiop","asdfghjkl;","⇧zxcvbnm⌫","@.-_/:?!'");
+    private static final String[][] UPPER=keyRows("QWERTYUIOP","ASDFGHJKL;","⇧ZXCVBNM⌫","@.-_/:?!'");
     private static final float[] SHIFT_ROW={1.5f,1,1,1,1,1,1,1,1.5f};
     private static final float[] EVEN_ROW={};
     private static String[][] keyRows(String... lines){
@@ -284,11 +286,11 @@ final class Board extends ViewGroup {
             }
             String select=ime.zh&&!ime.symbols?(ime.canReselect()?"重選":"選字"):"@";
             String[] bottom={ime.symbols?"返回":"符號","語言",ime.zh&&!ime.symbols?"，":",","空白",
-                    ime.zh&&!ime.symbols?"。":".",select,"送出"};
+                    ime.zh&&!ime.symbols?"。":".",select,ime.editingPhrase()?"取消":"設定","送出"};
             if(ime.voiceField()&&!RemoteVoiceKey.isSk1()){
-                bottom=Arrays.copyOf(bottom,8);bottom[6]="語音";bottom[7]="送出";
-                addRow(left,right,letterTop+4*step,step,bottom,1.15f,1.05f,.85f,2.2f,.85f,.95f,1.25f,1.25f);
-            }else addRow(left,right,letterTop+4*step,step,bottom,1.15f,1.05f,.85f,3.1f,.85f,.95f,1.25f);
+                bottom=Arrays.copyOf(bottom,9);bottom[7]="語音";bottom[8]="送出";
+                addRow(left,right,letterTop+4*step,step,bottom,1.1f,1,.7f,1.7f,.7f,.95f,1,1.15f,1.15f);
+            }else addRow(left,right,letterTop+4*step,step,bottom,1.1f,1,.7f,2.5f,.7f,.95f,1,1.25f);
         }else{
             step=h/(ime.play?6.92f:6.30f);top=h-step*5.23f;
             int n=Math.min(ime.pageSize,ime.choices.length-ime.page*ime.pageSize);
@@ -310,7 +312,7 @@ final class Board extends ViewGroup {
             }
             addRow(left,mainEnd,top+step*4,step,new String[]{ime.symbols?"返回":"符號","語言",
                     ime.zh&&!ime.symbols?"，":",","←","空白","→",ime.zh&&!ime.symbols?(ime.canReselect()?"重選":"選字"):"@",
-                    ime.zh&&!ime.symbols?"。":"."},1.18f,1.32f,.78f,.83f,3.58f,.83f,1,.75f);
+                    ime.zh&&!ime.symbols?"。":".",ime.editingPhrase()?"取消":"設定"},1.18f,1.32f,.78f,.83f,2.53f,.83f,1,.75f,1.05f);
             appendPad(top+step*4,ime.voiceField()&&!RemoteVoiceKey.isMax1()&&!RemoteVoiceKey.isSk1()
                     ?new String[]{"語音","送出"}:new String[]{"送出"});
         }
@@ -330,6 +332,10 @@ final class Board extends ViewGroup {
     void move(int k){
         if(rows.isEmpty())return;
         focusVisible=true;
+        if(ime.phrasePanel()){
+            ime.phrases.move(k==19?-1:k==20?1:k==21?-PhraseMenu.VISIBLE:PhraseMenu.VISIBLE);
+            return;
+        }
         if(expanded){gridMove(k);return;}
         boolean horiz=k==21||k==22;
         int sign=(k==19||k==21)?-1:1;
@@ -442,10 +448,65 @@ final class Board extends ViewGroup {
             text(c,ime.choices[start+i],b.centerX(),b.centerY(),u*.54f,cell*.85f,active?Color.WHITE:ink,true);
         }
     }
+    private int menuDown=-1;
+    private int menuStart(){return ime.phrases.index/PhraseMenu.VISIBLE*PhraseMenu.VISIBLE;}
+    private String fit(String value,float size,float width){
+        paint.setTypeface(MEDIUM);paint.setTextSize(size*TEXT_SCALE[ime.textScale]);
+        return android.text.TextUtils.ellipsize(value,paint,width,android.text.TextUtils.TruncateAt.MIDDLE).toString();
+    }
+    // Share the same hit boxes between canvas, touch and accessibility.
+    private void menu(Canvas canvas,boolean targets,float x,float y,int ink,int mute){
+        PhraseMenu m=ime.phrases;
+        int start=menuStart(),count=m.count();
+        float u=getHeight()/6f,w=right-left;
+        float size=Math.min(u*.47f,w*.067f);
+        if(canvas!=null){
+            text(canvas,fit(m.title(),size,w*.55f),getWidth()/2f,u*.54f,size,w*.55f,ink,true);
+            text(canvas,(m.index+1)+" / "+count,right-w*.09f,u*.54f,size*.78f,w*.18f,mute,false);
+            String tip=m.notice;
+            if(tip.isEmpty())tip=count>4?"左右翻頁":m.page==PhraseMenu.Page.SETTINGS?"僅存於此裝置，請勿儲存密碼":
+                    m.page==PhraseMenu.Page.MANAGE?"選取字串即可編輯或刪除":"";
+            text(canvas,tip,getWidth()/2f,u*5.52f,size*.76f,w*.62f,mute,false);
+        }
+        hitRow=-1;
+        for(int j=0;j<7;j++){
+            int id=j;
+            RectF rect=drawBox;
+            String label;
+            if(j<4){
+                if(start+j>=count)continue;
+                label=m.label(start+j);
+                float offset=(4-Math.min(4,count-start))*.5f;
+                rect.set(left+w*.04f,u*(1+j+offset),right-w*.04f,u*(2+j+offset));
+            }else if(j==4){
+                label="返回";rect.set(left,0,left+w*.18f,u);
+            }else{
+                if(j==5?start==0:start+4>=count)continue;
+                label=j==5?"上一頁":"下一頁";
+                float a=j==5?left:right-w*.18f;
+                rect.set(a,5*u,a+w*.18f,6*u);
+            }
+            if(targets)target(label,rect,false,()->menuTap(id));
+            if(rect.contains(x,y))hitRow=j;
+            if(canvas==null)continue;
+            boolean selected=menuDown==j||(j<4&&start+j==m.index);
+            rect.inset(u*.055f,u*.07f);
+            box(canvas,rect,selected?ime.focusColor:color(0xffffffff,0xff293342),u*.15f);
+            if(selected)ring(canvas,rect,u*.15f);
+            float font=j<4?size:size*.8f;
+            float width=rect.width()*.93f;
+            text(canvas,fit(label,font,width),rect.centerX(),rect.centerY(),font,width,selected?Color.WHITE:ink,true);
+        }
+    }
+    private void menuTap(int id){
+        if(id==4)ime.phrases.back();
+        else if(id>=5)ime.phrases.move(id==5?-4:4);
+        else ime.phrases.choose(menuStart()+id);
+    }
     private String draftPreview(){
         String draft=ime.draft;
         String pending=phone&&!ime.code.isEmpty()?"〔"+ime.readingLabel()+"〕":"";
-        if(draft.isEmpty()&&pending.isEmpty())return "輸入完成後，選「"+ime.action()+"」送出";
+        if(draft.isEmpty()&&pending.isEmpty())return ime.editingPhrase()?"新增常用字串 · 輸入後選「儲存」":"輸入完成後，選「"+ime.action()+"」送出";
         int start=Math.max(0,ime.cursor-28),end=Math.min(draft.length(),ime.cursor+12);
         if(Wire.splitsPair(draft,start))start--;
         if(Wire.splitsPair(draft,end))end++;
@@ -458,6 +519,7 @@ final class Board extends ViewGroup {
         int accent=color(0xff154fc5,0xffa8c8ff);
         c.drawColor(color(0xffe8eef7,0xff171c26));
         if(rows.isEmpty())return;
+        if(ime.phrasePanel()){menu(c,false,-1,-1,ink,mute);return;}
         if(expanded&&ime.choices.length>0){drawGrid(c,ink,mute);return;}
         float mid=getWidth()/2f, head=top-step*.52f;
         if(phone){
@@ -474,7 +536,9 @@ final class Board extends ViewGroup {
             }
         }else{
             if(ime.play){
-                text(c,draftPreview(),mid,step*.39f,step*.39f,mid*1.8f,accent,true);
+                String preview=draftPreview();
+                if(ime.editingPhrase()&&!ime.draft.isEmpty())preview=ime.phrases.title()+"  ·  "+preview;
+                text(c,preview,mid,step*.39f,step*.39f,mid*1.8f,accent,true);
             }
             if(ime.choices.length==0){
                 String help=ime.hint;
@@ -661,7 +725,9 @@ final class Board extends ViewGroup {
         accessibleVoice=null;
         android.view.accessibility.AccessibilityManager manager=getContext().getSystemService(android.view.accessibility.AccessibilityManager.class);
         if(manager!=null&&manager.isEnabled()){
-            if(expanded){
+            if(ime.phrasePanel()){
+                menu(null,true,-1,-1,0,0);
+            }else if(expanded){
                 float u=getHeight()/5.4f,w=(right-left)/6;
                 if(ime.choices.length>GRID)target("上一頁",new RectF(left,0,left+w,u*1.2f),true,()->turnGrid(-1));
                 target("收合",new RectF(left+w,0,right-w,u*1.2f),true,this::closeGrid);
@@ -734,6 +800,15 @@ final class Board extends ViewGroup {
         }
         if(action==MotionEvent.ACTION_CANCEL||action==MotionEvent.ACTION_POINTER_DOWN){
             cancelTouch();invalidate();return true;
+        }
+        if(ime.phrasePanel()){
+            menu(null,false,x,y,0,0);
+            if(action==MotionEvent.ACTION_DOWN){ime.beginDirectInput();menuDown=hitRow;}
+            else if(hitRow!=menuDown)menuDown=-1;
+            else if(action==MotionEvent.ACTION_UP&&menuDown>=0){
+                int id=menuDown;menuDown=-1;menuTap(id);
+            }
+            invalidate();return true;
         }
         if(expanded&&ime.choices.length==0){closeGrid();return true;}
         for(int i=0;i<e.getHistorySize()&&(gridDown>=0||swiping);i++){
