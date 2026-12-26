@@ -1,6 +1,7 @@
 package tw.local.orbitime;
 
 import android.inputmethodservice.InputMethodService;
+import android.hardware.input.InputManager;
 import android.text.InputType;
 import android.util.SparseArray;
 import android.view.*;
@@ -14,6 +15,9 @@ import tw.local.orbitphone.SpeechInput;
 
 public class OrbitIME extends InputMethodService {
     private Words words;
+    private final HardwareKeys hardware=new HardwareKeys();
+    boolean compactKeyboard;
+    private boolean openingKeyboard;
     private English dictionary;
     private final SpeechInput speech=new SpeechInput(this);
     RemoteVoiceKey remoteMic;
@@ -325,6 +329,8 @@ public class OrbitIME extends InputMethodService {
         stopMove();cancelPress();releaseBack();held.clear();
     }
     private void clearSession(){
+        hardware.reset();
+        openingKeyboard=false;
         undo=null;
         closePhrases();
         if(board!=null){
@@ -489,6 +495,8 @@ public class OrbitIME extends InputMethodService {
         phoneDescription=null;
     }
     @Override public void onStartInput(EditorInfo info,boolean restarting){
+        openingKeyboard=false;
+        hardware.reset();
         detachMic();speech.cancel();
         boolean replaced=sessionActive&&phoneTarget!=getCurrentInputConnection();
         stopPhone();
@@ -504,9 +512,19 @@ public class OrbitIME extends InputMethodService {
         }
         super.onStartInput(info,restarting);
     }
-    @Override public void onDestroy(){Sk1Voice.hidden(this);detachMic();speech.cancel();stopPhone();super.onDestroy();}
+    @Override public void onDestroy(){
+        if(compactKeyboard)watchKeyboard(false);
+        Sk1Voice.hidden(this);detachMic();speech.cancel();stopPhone();super.onDestroy();
+    }
     @Override public void onStartInputView(EditorInfo info,boolean restarting){
         super.onStartInputView(info,restarting);
+        boolean resume=openingKeyboard&&sameField(info)&&phoneTarget==getCurrentInputConnection()
+                &&phoneEditor==info;
+        openingKeyboard=false;
+        if(resume){refresh();return;}
+        startKeyboard(info,restarting);
+    }
+    private void startKeyboard(EditorInfo info,boolean restarting){
         closePhrases();
         readStyle();if(board!=null)board.requestLayout();
         boolean password=passwordEditor(info);
@@ -601,9 +619,10 @@ public class OrbitIME extends InputMethodService {
     }
     @Override public void onFinishInputView(boolean finishing){
         detachMic();stopPhone();
+        compact(false);
         sessionActive=false;clearSession();if(board!=null)board.reset();super.onFinishInputView(finishing);
     }
-    @Override public void onFinishInput(){detachMic();stopPhone();sessionActive=false;clearSession();super.onFinishInput();}
+    @Override public void onFinishInput(){detachMic();stopPhone();compact(false);sessionActive=false;clearSession();super.onFinishInput();}
     void refresh(){if(board!=null)board.update();Remote.changed();}
     @Override public void onWindowShown(){
         super.onWindowShown();
@@ -1140,10 +1159,155 @@ public class OrbitIME extends InputMethodService {
         refresh();
     }
     static boolean confirm(int k){return k==23||k==66||k==160||k==96||k==188;}
+    boolean alphabetic(KeyEvent e){
+        if(e.getDeviceId()<0||!e.isFromSource(InputDevice.SOURCE_KEYBOARD))return false;
+        InputDevice device=e.getDevice();
+        return device!=null&&!device.isVirtual()&&device.getKeyboardType()==InputDevice.KEYBOARD_TYPE_ALPHABETIC;
+    }
+    void watchKeyboard(boolean enable){
+        InputManager manager=getSystemService(InputManager.class);
+        if(enable)manager.registerInputDeviceListener(hardware,null);
+        else manager.unregisterInputDeviceListener(hardware);
+    }
+    private void compact(boolean enable){
+        if(compactKeyboard==enable)return;
+        watchKeyboard(enable);
+        compactKeyboard=enable;
+        if(board!=null){
+            cancelRemotePresses();
+            board.cancelTouch();
+            board.clearAccessibilityTargets();
+            board.leaveCandidates();
+            board.update();
+        }
+    }
+    private final class HardwareKeys implements InputManager.InputDeviceListener {
+        final SparseArray<KeyEvent> down=new SparseArray<>();
+        int selectionKey=-1;
+        int device=-1,shiftKey=-1;
+        void reset(){down.clear();shiftKey=selectionKey=-1;}
+        @Override public void onInputDeviceAdded(int id){}
+        @Override public void onInputDeviceChanged(int id){
+            InputDevice input=InputDevice.getDevice(id);
+            if(input==null||input.getKeyboardType()!=InputDevice.KEYBOARD_TYPE_ALPHABETIC)
+                onInputDeviceRemoved(id);
+        }
+        @Override public void onInputDeviceRemoved(int id){
+            if(device==id){reset();device=-1;compact(false);}
+        }
+        boolean release(int k,KeyEvent e){
+            KeyEvent first=down.get(k);
+            if(first==null||first.getDeviceId()!=e.getDeviceId()||first.getDownTime()!=e.getDownTime())return false;
+            down.remove(k);
+            if(selectionKey==k)selectionKey=-1;
+            if(shiftKey==k){
+                shiftKey=-1;
+                if(!e.isCanceled()&&sessionActive&&compactKeyboard&&!secure&&!symbols
+                        &&phoneTarget==getCurrentInputConnection())switchLanguage();
+            }
+            return true;
+        }
+        boolean press(int k,KeyEvent e){
+            boolean shiftButton=k==KeyEvent.KEYCODE_SHIFT_LEFT||k==KeyEvent.KEYCODE_SHIFT_RIGHT;
+            if(!shiftButton)shiftKey=-1;
+            if(e.isAltPressed()||e.isCtrlPressed()||e.isMetaPressed()||e.isFunctionPressed())return false;
+            boolean arrow=k>=19&&k<=22;
+            boolean pageKey=k==KeyEvent.KEYCODE_PAGE_UP||k==KeyEvent.KEYCODE_PAGE_DOWN;
+            boolean enter=k==KeyEvent.KEYCODE_ENTER||k==KeyEvent.KEYCODE_NUMPAD_ENTER;
+            boolean del=k==KeyEvent.KEYCODE_DEL,escape=k==KeyEvent.KEYCODE_ESCAPE;
+            int unicode=e.getUnicodeChar();
+            // Some TV keyboard maps omit punctuation and keypad digits.
+            if(unicode==0){
+                if(k>=KeyEvent.KEYCODE_NUMPAD_0&&k<=KeyEvent.KEYCODE_NUMPAD_9)
+                    unicode='0'+k-KeyEvent.KEYCODE_NUMPAD_0;
+                else if(k==KeyEvent.KEYCODE_SEMICOLON)unicode=e.isShiftPressed()?':':';';
+                else if(k==KeyEvent.KEYCODE_COMMA)unicode=e.isShiftPressed()?'<':',';
+                else if(k==KeyEvent.KEYCODE_PERIOD)unicode=e.isShiftPressed()?'>':'.';
+                else if(k==KeyEvent.KEYCODE_SLASH)unicode=e.isShiftPressed()?'?':'/';
+                else if(k==KeyEvent.KEYCODE_MINUS)unicode=e.isShiftPressed()?'_':'-';
+            }
+            boolean printable=unicode>=32&&unicode<127;
+            if(!shiftButton&&!printable&&!arrow&&!pageKey&&!enter&&!del&&!escape)return false;
+            EditorInfo info=getCurrentInputEditorInfo();
+            if(info==null||getCurrentInputConnection()==null||info.inputType==InputType.TYPE_NULL)return false;
+            if(!sessionActive||!isInputViewShown()&&!openingKeyboard){
+                if(!printable&&!shiftButton)return false;
+                if(board==null)board=new Board(OrbitIME.this);
+                if(board.phoneLayout())return false;
+                startKeyboard(info,false);
+                openingKeyboard=true;
+                showHardwareStrip();
+            }
+            if(!sameField(info)||phoneTarget!=getCurrentInputConnection()||board==null||board.phoneLayout())return false;
+            if(device!=e.getDeviceId()){reset();device=e.getDeviceId();}
+            if(e.getRepeatCount()>0&&selectionKey==k)return true;
+            if(selectionKey==k)selectionKey=-1;
+            compact(true);
+            if(shiftButton){
+                if(e.getRepeatCount()==0)shiftKey=down.size()==0?k:-1;
+            }else{
+                boolean choosing=choices.length>0&&board.row==0;
+                if(arrow&&choices.length==0&&!play||pageKey&&choices.length==0
+                        ||escape&&choices.length==0&&code.isEmpty()
+                        ||enter&&!choosing&&code.isEmpty()&&!play)return false;
+                if(e.getRepeatCount()==0||del||arrow||pageKey||printable&&!choosing){
+                    beginDirectInput();hint="";
+                    if(enter||unicode==' '&&(choosing||!code.isEmpty())||
+                            choosing&&k>=KeyEvent.KEYCODE_1&&k<=KeyEvent.KEYCODE_9)selectionKey=k;
+                    if(del)erase();
+                    else if(escape){clearCandidates();board.leaveCandidates();}
+                    else if(pageKey)flip(k==KeyEvent.KEYCODE_PAGE_UP?-1:1);
+                    else if(arrow){
+                        if(choices.length==0){
+                            if(k==21||k==22)moveCursor(k==21?-1:1);
+                        }else if(!choosing)board.toCandidates();
+                        else if(k==19||k==20)flip(k==19?-1:1);
+                        else board.move(k);
+                    }else if(enter){
+                        if(choosing||!code.isEmpty())select(pageSize*page+(choosing?board.col-1:0));
+                        else submit();
+                    }else type((char)unicode,k,e.isShiftPressed(),choosing);
+                    refresh();
+                }
+            }
+            if(e.getRepeatCount()==0)down.put(k,new KeyEvent(e));
+            return true;
+        }
+        private void type(char c,int k,boolean shifted,boolean choosing){
+            if(choosing&&c>='1'&&c<='9'&&k>=KeyEvent.KEYCODE_1&&k<=KeyEvent.KEYCODE_9){
+                int index=c-'1';
+                if(index<pageSize&&page*pageSize+index<choices.length)select(page*pageSize+index);
+                else hint="此頁沒有這個選項";
+                return;
+            }
+            if(c==' '&&choices.length>0&&(choosing||!code.isEmpty())){
+                if(choosing)select(page*pageSize+board.col-1);
+                else board.toCandidates();
+                return;
+            }
+            board.leaveCandidates();
+            if(!zh&&!symbols){latin(String.valueOf(c));return;}
+            String sound=shifted||symbols||k>=KeyEvent.KEYCODE_NUMPAD_0&&k<=KeyEvent.KEYCODE_NUMPAD_EQUALS
+                    ?null:Board.daqian(Character.toLowerCase(c));
+            if(sound!=null)phonetic(sound);
+            else settle(String.valueOf(c));
+        }
+    }
+    void showHardwareStrip(){
+        if(android.os.Build.VERSION.SDK_INT>=28)requestShowSelf(0);
+        else showWindow(true);
+    }
     @Override public boolean onKeyDown(int k,KeyEvent event){
+        boolean mic=remoteMic!=null&&remoteMic.matches(event);
+        if(!mic&&k!=voiceKey&&phrases==null&&!speech.active()&&alphabetic(event)){
+            if(hardware.press(k,event))return true;
+            if(k!=KeyEvent.KEYCODE_BACK&&k!=KeyEvent.KEYCODE_LANGUAGE_SWITCH&&k!=KeyEvent.KEYCODE_MENU
+                    &&k!=KeyEvent.KEYCODE_DPAD_CENTER)return super.onKeyDown(k,event);
+        }
+        if(compactKeyboard){hardware.shiftKey=-1;compact(false);}
         if(!sessionActive||board==null||!isInputViewShown())return super.onKeyDown(k,event);
         int n=event.getRepeatCount();
-        if(remoteMic!=null&&remoteMic.matches(event)){
+        if(mic){
             if(n==0&&!event.isCanceled())remoteVoiceDown(k,event);
             return true;
         }
@@ -1237,6 +1401,7 @@ public class OrbitIME extends InputMethodService {
         return super.onKeyLongPress(k,event);
     }
     @Override public boolean onKeyUp(int k,KeyEvent e){
+        if(hardware.release(k,e))return true;
         if(releaseVoiceKey(k,e)||(remoteMic!=null&&remoteMic.matches(e)))return true;
         if(held.indexOfKey(k)<0)return super.onKeyUp(k,e);
         if(differentPress(k,e))return true;

@@ -83,7 +83,7 @@ final class Board extends ViewGroup {
         }
     }
     private boolean showShortcuts(){
-        return !phone&&shortcutLabels!=null&&ime.phrases==null&&!ime.secure&&!ime.symbols&&!expanded
+        return !phone&&!compact()&&shortcutLabels!=null&&ime.phrases==null&&!ime.secure&&!ime.symbols&&!expanded
                 &&ime.choices.length==0&&ime.code.isEmpty()&&ime.english.isEmpty()&&ime.hint.isEmpty()
                 &&!voiceComplete&&!ime.voiceActive()&&ime.voiceField();
     }
@@ -241,6 +241,10 @@ final class Board extends ViewGroup {
         if(!rows.isEmpty()&&(row==0||!ime.blocked(key())))ime.tap(key());
     }
     private boolean configPortrait(){return getResources().getConfiguration().orientation!=Configuration.ORIENTATION_LANDSCAPE;}
+    private boolean compact(){
+        return ime.compactKeyboard&&!phone&&!ime.phrasePanel()&&!expanded&&!ime.voiceActive();
+    }
+    private int visibleRows(){return compact()?Math.min(1,rows.size()):rows.size();}
     @Override protected void onMeasure(int w,int h){
         detectLayout();
         int width=MeasureSpec.getSize(w);
@@ -258,6 +262,7 @@ final class Board extends ViewGroup {
         }else{
             wanted=Math.min(Math.round(width*.307f),Math.round(screenHeight*.535f));
             wanted=Math.round(wanted*scale);
+            if(compact())wanted=Math.round(wanted*(ime.play?1.95f/6.92f:1.28f/6.30f));
         }
         setMeasuredDimension(width,resolveSize(wanted,h));
     }
@@ -269,6 +274,14 @@ final class Board extends ViewGroup {
     private static final String[] DIGIT_STRIP=letters("123456789.0-");
     private static final String[][] SYMBOLS=keyRows("@#$%&-+()","!/?:;~*=<>","_[]{}|^\\'\"","，。！？「」、《》⌫");
     private static final String[][] ZHUYIN=keyRows("ㄅㄉˇˋㄓˊ˙ㄚㄞㄢㄦ","ㄆㄊㄍㄐㄔㄗㄧㄛㄟㄣ","ㄇㄋㄎㄑㄕㄘㄨㄜㄠㄤ","ㄈㄌㄏㄒㄖㄙㄩㄝㄡㄥ⌫");
+    private static final String[] DAQIAN={"1234567890-","qwertyuiop","asdfghjkl;","zxcvbnm,./"};
+    static String daqian(char key){
+        for(int i=0;i<DAQIAN.length;i++){
+            int pos=DAQIAN[i].indexOf(key);
+            if(pos>=0)return ZHUYIN[i][pos];
+        }
+        return null;
+    }
     private static final String[][] LOWER=keyRows("qwertyuiop","asdfghjkl;","⇧zxcvbnm⌫","@.-_/:?!'");
     private static final String[][] UPPER=keyRows("QWERTYUIOP","ASDFGHJKL;","⇧ZXCVBNM⌫","@.-_/:?!'");
     private static final float[] SHIFT_ROW={1.5f,1,1,1,1,1,1,1,1.5f};
@@ -365,6 +378,7 @@ final class Board extends ViewGroup {
             }else addRow(left,right,letterTop+4*step,step,bottom,1.1f,1,.7f,2.5f,.7f,.95f,1,1.25f);
         }else{
             step=h/(ime.play?6.92f:6.30f);top=h-step*5.23f;
+            if(compact()){step=h/(ime.play?1.95f:1.28f);top=h-step*.10f;}
             int n=Math.min(ime.pageSize,ime.choices.length-ime.page*ime.pageSize);
             if(n>0){
                 String[] a=new String[n+2];a[0]="‹";a[n+1]="›";
@@ -627,7 +641,20 @@ final class Board extends ViewGroup {
                 if(ime.editingPhrase()&&!ime.draft.isEmpty())preview=ime.phrases.title()+"  ·  "+preview;
                 text(c,preview,mid,step*.39f,step*.39f,mid*1.8f,accent,true);
             }
-            if(shortcutRow){
+            if(compact()){
+                float w=getWidth()*.18f;
+                boolean choose=row==0&&ime.choices.length>0;
+                String mode=ime.symbols?"數字":ime.zh?"大千注音":"English";
+                String label=ime.choices.length>0||!ime.hint.isEmpty()||!ime.code.isEmpty()?ime.readingLabel():mode;
+                text(c,fit(label,step*.41f,w*.95f),left+w/2,head-step*.15f,step*.41f,w*.95f,accent,true);
+                String tip=ime.choices.length==0?"實體鍵盤":(choose?"數字選字":"↓ 選字")+"   "+(ime.page+1)+"/"+ime.pages();
+                text(c,tip,left+w/2,head+step*.255f,step*.29f,w*.96f,sub,false);
+                if(ime.choices.length==0){
+                    String help=ime.secure?"密碼欄位 · 已停用建議":ime.symbols?"數字鍵輸入":
+                            "Shift 切換中英    ·    "+(ime.zh?"空白選字    ·    Enter 確認":"直接輸入    ·    ↓ 選取建議");
+                    text(c,help,mid+w*.5f,head,step*.36f,getWidth()*.71f,sub,true);
+                }
+            }else if(shortcutRow){
                 float w=getWidth()*.18f;
                 String guide=row==0?(col==shortcuts.size()?"OK 開啟清單":"OK 輸入 · 長按管理"):
                         row==letterStart?"↑ 常用字串":"首排 ↑ 常用字串";
@@ -660,9 +687,9 @@ final class Board extends ViewGroup {
         }
         RectF b=drawBox,shadow=drawShadow;
         float gap=GAPS[ime.gapScale]*step;
-        for(int r=0;r<rows.size();r++)for(int i=0;i<rows.get(r).size();i++){
+        for(int r=0;r<visibleRows();r++)for(int i=0;i<rows.get(r).size();i++){
             Key key=rows.get(r).get(i);String v=key.value;
-            boolean sel=(focusVisible&&row==r&&col==i)||(r==pressedRow&&i==pressedCol);
+            boolean sel=((focusVisible||compact())&&row==r&&col==i)||(r==pressedRow&&i==pressedCol);
             boolean fn=r==bottomRow||v.equals("⌫")||v.equals("⇧");
             boolean action=r>0&&v.equals("送出");
             boolean digit=phone?(r>0&&r<letterStart):(r>0&&r<bottomRow&&key.box.left>=padStart);
@@ -705,7 +732,10 @@ final class Board extends ViewGroup {
             if(shortcut){
                 text(c,fit(v,step*.39f,max),x,y,step*.39f,max,fg,true);
             }else if(r==0&&!arrow){
-                text(c,v,x,y,step*(phone?.48f:.49f),max,fg,true);
+                if(compact()&&row==0){
+                    text(c,String.valueOf(i),b.left+b.width()*.12f,y,step*.31f,max*.19f,sel?fg:mute,true);
+                    text(c,v,x+b.width()*.075f,y,step*.46f,max*.75f,fg,true);
+                }else text(c,v,x,y,step*(phone?.48f:.49f),max,fg,true);
             }else if(v.equals("語言")){
                 if(phone)text(c,ime.zh?"ABC":"注音",x,y,step*.36f,max,fg,true);
                 else{
@@ -740,7 +770,7 @@ final class Board extends ViewGroup {
     }
     private boolean locate(float x,float y){
         hitRow=hitCol=-1;
-        for(int r=0;r<rows.size();r++)for(int i=0;i<rows.get(r).size();i++)
+        for(int r=0;r<visibleRows();r++)for(int i=0;i<rows.get(r).size();i++)
             if(rows.get(r).get(i).box.contains(x,y)){hitRow=r;hitCol=i;return true;}
         return false;
     }
@@ -838,7 +868,7 @@ final class Board extends ViewGroup {
                     float x=left+w*(i%6),y=u*(1.2f+i/6);
                     target(ime.choices[index],new RectF(x,y,x+w,y+u),true,()->ime.select(index));
                 }
-            }else for(int j=0;j<rows.size();j++)for(int k=0;k<rows.get(j).size();k++){
+        }else for(int j=0;j<visibleRows();j++)for(int k=0;k<rows.get(j).size();k++){
                 int line=j,index=k;
                 Key key=rows.get(j).get(k);String name=key.value;
                 if(j>0&&ime.blocked(name))continue;
